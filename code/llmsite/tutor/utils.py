@@ -1,4 +1,7 @@
-from .models import TeacherProfile, AdminProfile, StudentProgress, Session, Chat, Quiz, QuizAnswer
+from .models import (
+    TeacherProfile, AdminProfile, SchoolAdminProfile, StudentProfile,
+    StudentProgress, Session, Chat, Quiz, QuizAnswer,
+)
 from django.db.models import Count, Q, Max
 from django.utils import timezone
 from datetime import timedelta
@@ -17,9 +20,10 @@ def is_teacher_or_admin(user):
 
     is_teacher = TeacherProfile.objects.filter(user=user).exists()
     is_admin = AdminProfile.objects.filter(user=user).exists()
-    return is_teacher or is_admin
+    return is_teacher or is_admin or is_school_admin(user)
 
 def is_admin(user):
+    """The district admin: a superuser or an AdminProfile. Sees every student."""
     if not user.is_authenticated:
         return False
 
@@ -28,6 +32,41 @@ def is_admin(user):
 
     is_admin = AdminProfile.objects.filter(user=user).exists()
     return is_admin
+
+def school_admin_school(user):
+    """The School *user* administers, or None if they are not a school admin."""
+    if not user.is_authenticated:
+        return None
+
+    profile = SchoolAdminProfile.objects.select_related("school").filter(user=user).first()
+    return profile.school if profile else None
+
+def is_school_admin(user):
+    return school_admin_school(user) is not None
+
+def visible_students(user):
+    """The StudentProfiles *user* may see.
+
+    District admin: all. School admin: their school's students. Teacher:
+    students enrolled in one of their sections. Someone who is both a teacher
+    and a school admin gets the union; anyone else gets none.
+    """
+    if is_admin(user):
+        return StudentProfile.objects.all()
+    if not user.is_authenticated:
+        return StudentProfile.objects.none()
+
+    scope = Q(pk__in=[])
+    school = school_admin_school(user)
+    if school is not None:
+        scope |= Q(school=school)
+    if TeacherProfile.objects.filter(user=user).exists():
+        scope |= Q(enrollments__section__teacher__user=user)
+    return StudentProfile.objects.filter(scope).distinct()
+
+def can_view_student(user, student_profile):
+    """Whether *user* may see *student_profile*; the same rule as visible_students."""
+    return visible_students(user).filter(pk=student_profile.pk).exists()
 
 # Quiz Grading
 

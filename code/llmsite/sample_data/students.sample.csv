@@ -1,3 +1,3 @@
-username,password,full_name,email,school,grade,classes
-student1,CHANGE_ME_1,Sample Student One,student1@example.invalid,Example High School,Sophomore,"Algebra 2, History"
-student2,CHANGE_ME_2,Sample Student Two,student2@example.invalid,Example High School,Senior,"Math, English"
+username,password,full_name,email,grade,school,course,teacher
+student1,CHANGE_ME_1,Sample Student One,student1@example.invalid,Sophomore,Example High School,Algebra 2,sample_teacher
+student2,CHANGE_ME_2,Sample Student Two,student2@example.invalid,Senior,Example High School,,

@@ -16,8 +16,8 @@ import logging
 import os
 import re
 
-from ..models import Chat as DBChat, Session, StudentProfile, TeacherProfile
-from ..utils import is_admin, is_teacher_or_admin
+from ..models import Chat as DBChat, Session, StudentProfile
+from ..utils import can_view_student, is_admin, is_teacher_or_admin
 from .chat import _visible_chats
 
 logger = logging.getLogger(__name__)
@@ -229,15 +229,10 @@ def api_export_chats(request):
     except StudentProfile.DoesNotExist:
         return JsonResponse({"error": "Student not found"}, status=404)
 
-    # Admins can export any student.
-    # Teachers can export only students assigned to them.
+    # The district admin can export any student; everyone else only the
+    # students they can see.
     if not is_admin(request.user):
-        try:
-            teacher_profile = TeacherProfile.objects.get(user=request.user)
-        except TeacherProfile.DoesNotExist:
-            return JsonResponse({"error": "Access denied"}, status=403)
-
-        if target_student.teacher_id != teacher_profile.id:
+        if not can_view_student(request.user, target_student):
             return JsonResponse({"error": "Access denied"}, status=403)
 
     sessions = list(

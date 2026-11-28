@@ -11,8 +11,11 @@ that Django's password validators will reject on purpose.
 python manage.py import_students sample_data/students.sample.csv
 ```
 
-Columns: `username`, `password`, `full_name`, `email`, `school`, `grade`,
-`classes` (comma-separated, so quote the field).
+Columns: `username`, `password`, `full_name`, `email`, `grade`, `school`,
+`course`, `teacher`. `school` must already exist; `course` and `teacher` (a
+teacher's username) enrol the student in that teacher's section of the course,
+so create the school, course and section first. Leave all three blank to import
+a student with no enrolment.
 
 **Never commit a real roster.** Student names, schools, and passwords are
 personal data — keep the real CSV outside the repository, import it, then

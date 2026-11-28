@@ -23,7 +23,10 @@ from django.utils import timezone
 
 import rag
 
-from ..models import AdminProfile, Chat as DBChat, Session, StudentProfile, TeacherProfile
+from ..models import (
+    AdminProfile, Chat as DBChat, Enrollment, School, SchoolAdminProfile, Section, Session,
+    StudentProfile, TeacherProfile,
+)
 from ..views.chat import MAX_MESSAGE_CHARS, MAX_NEW_SESSIONS_PER_MINUTE
 from .base import PASSWORD, MasteryPilotTestCase
 from .test_chat import LoadedModel
@@ -277,19 +280,31 @@ class DemoAccountsTests(MasteryPilotTestCase):
         self.assertIn("local testing", str(ctx.exception))
         self.assertFalse(self.demo_users().exists())
 
-    def test_creates_the_five_accounts_with_their_profiles(self):
+    def test_creates_the_six_accounts_with_their_profiles(self):
         self.run_command("--password", self.STRONG)
 
-        self.assertEqual(self.demo_users().count(), 5)
+        self.assertEqual(self.demo_users().count(), 6)
         self.assertTrue(AdminProfile.objects.filter(user__username="demo_admin").exists())
+        school = School.objects.get(name="Demo School")
+        self.assertEqual(
+            SchoolAdminProfile.objects.get(user__username="demo_school_admin").school, school
+        )
         teacher = TeacherProfile.objects.get(user__username="demo_teacher")
+        section = Section.objects.get(teacher=teacher)
+        self.assertEqual((section.course.name, section.course.school), ("Algebra 1", school))
+        self.assertEqual(
+            sorted(school.courses.values_list("name", flat=True)), ["Algebra 1", "Biology"]
+        )
 
         one = StudentProfile.objects.get(user__username="demo_student")
-        self.assertEqual((one.teacher, one.grade, one.classes), (teacher, "9", "Algebra I; Biology"))
+        self.assertEqual((one.school, one.grade), (school, "9"))
+        self.assertEqual([e.section for e in one.enrollments.all()], [section])
         two = StudentProfile.objects.get(user__username="demo_student2")
-        self.assertEqual((two.teacher, two.grade, two.classes), (teacher, "10", "Geometry; Chemistry"))
+        self.assertEqual((two.school, two.grade), (school, "10"))
+        self.assertEqual([e.section for e in two.enrollments.all()], [section])
         three = StudentProfile.objects.get(user__username="demo_student3")
-        self.assertIsNone(three.teacher)
+        self.assertEqual(three.school, school)
+        self.assertFalse(three.enrollments.exists())
 
         for user in self.demo_users():
             self.assertFalse(user.is_superuser)
@@ -312,16 +327,26 @@ class DemoAccountsTests(MasteryPilotTestCase):
             AdminProfile.objects.count(),
             TeacherProfile.objects.count(),
             StudentProfile.objects.count(),
+            School.objects.count(),
+            Section.objects.count(),
+            Enrollment.objects.count(),
         )
 
         output = self.run_command("--password", "Another-Strong-Pass-7")
 
         self.assertEqual({u.username: u.password for u in self.demo_users()}, before)
         self.assertEqual(
-            (AdminProfile.objects.count(), TeacherProfile.objects.count(), StudentProfile.objects.count()),
+            (
+                AdminProfile.objects.count(),
+                TeacherProfile.objects.count(),
+                StudentProfile.objects.count(),
+                School.objects.count(),
+                Section.objects.count(),
+                Enrollment.objects.count(),
+            ),
             profiles,
         )
-        self.assertEqual(output.count("exists"), 5)
+        self.assertEqual(output.count("exists"), 6)
         self.assertNotIn("created", output)
 
     def test_reset_passwords_changes_the_password(self):

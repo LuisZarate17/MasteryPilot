@@ -129,9 +129,11 @@ class SessionInitTests(MasteryPilotTestCase):
     """Promotes the throwaway Phase 5 verification script into a real test."""
 
     def setUp(self):
-        self.student = self.make_student(
-            "init_student", school="WSU", grade="11", classes="Algebra, CS"
-        )
+        school = self.make_school("WSU")
+        teacher = self.make_teacher("init_teacher")
+        self.student = self.make_student("init_student", school=school, grade="11")
+        for course in ("Algebra", "CS"):
+            self.enrol(self.student, self.make_section(self.make_course(school, course), teacher))
         self.client.force_login(self.student)
         self.session = self.make_session(self.student)
 
@@ -195,9 +197,10 @@ class SessionInitTests(MasteryPilotTestCase):
 
 class NewSessionTests(MasteryPilotTestCase):
     def setUp(self):
-        self.student = self.make_student(
-            "new_student", school="WSU", grade="12", classes="Calculus"
-        )
+        school = self.make_school("WSU")
+        teacher = self.make_teacher("new_teacher")
+        self.student = self.make_student("new_student", school=school, grade="12")
+        self.enrol(self.student, self.make_section(self.make_course(school, "Calculus"), teacher))
         self.client.force_login(self.student)
 
     def post(self, **body):

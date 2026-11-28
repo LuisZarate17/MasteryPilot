@@ -12,7 +12,7 @@ Admins can:
 
 - View all teachers, admins, and students.
 - Create and delete accounts.
-- Edit student assignments and classes.
+- Edit a student's school and sections.
 - Upload, view, and delete curriculum files.
 - Export chat data for students.
 - View student progress and chat history.
@@ -70,8 +70,9 @@ Admins can delete teacher, admin, or student accounts from the dashboard. The cu
 
 Admins can update:
 
-- Student classes
-- Assigned teacher/mentor
+- School
+- Sections (a student is in at most one section of a course, and only sections
+  of their own school)
 
 ## Curriculum Management
 
@@ -169,9 +170,13 @@ Expected CSV fields:
 - `password` (required)
 - `full_name`
 - `email`
-- `school`
 - `grade`
-- `classes`
+- `school` (must name an existing school)
+- `course`, `teacher` (optional; `teacher` is a username. With `course`, both
+  `school` and `teacher` are required: the course must exist in that school and
+  that teacher must have a section of it, and the student is enrolled in it.)
+
+A `classes` column is ignored with a warning.
 
 Passwords are checked against Django's password validators. If any row fails
 validation the whole import is rolled back and nothing is written, so fix the

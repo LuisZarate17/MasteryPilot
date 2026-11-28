@@ -18,8 +18,11 @@ import time
 import uuid
 
 from ..models import Chat as DBChat, Quiz, QuizAnswer, Session
-from ..models import StudentProfile, TeacherProfile
-from ..utils import calculate_student_progress, is_admin, is_teacher_or_admin, parse_csv_answers
+from ..models import Course, StudentProfile
+from ..utils import (
+    calculate_student_progress, can_view_student, is_admin, is_teacher_or_admin,
+    parse_csv_answers,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -165,7 +168,13 @@ def _student_context(user):
     name = user.get_full_name() or user.username
     try:
         profile = user.studentprofile
-        return name, profile.school, profile.grade, profile.classes
+        school = profile.school.name if profile.school_id else ""
+        classes = ", ".join(
+            Course.objects.filter(enrollments__student=profile)
+            .order_by("name")
+            .values_list("name", flat=True)
+        )
+        return name, school, profile.grade, classes
     except StudentProfile.DoesNotExist:
         return (
             name,
@@ -919,18 +928,18 @@ def api_list_sessions(request):
         except (TypeError, ValueError):
             return JsonResponse({"sessions": []})
 
-        # Non-admin teachers may only list sessions for students assigned to
-        # them, matching api_session_messages, api_export_chats and
-        # progress_detail. Without this any teacher could enumerate any user's
-        # sessions by id — including other teachers' and admins'.
+        # Staff other than the district admin may only list sessions for
+        # students they can see, matching api_session_messages,
+        # api_export_chats and progress_detail. Without this any teacher could
+        # enumerate any user's sessions by id — including other teachers' and
+        # admins'.
         if not is_admin(request.user):
             try:
-                teacher_profile = TeacherProfile.objects.get(user=request.user)
                 student_profile = StudentProfile.objects.get(user_id=student_id)
-            except (TeacherProfile.DoesNotExist, StudentProfile.DoesNotExist):
+            except StudentProfile.DoesNotExist:
                 return JsonResponse({"error": "Access denied"}, status=403)
 
-            if student_profile.teacher_id != teacher_profile.id:
+            if not can_view_student(request.user, student_profile):
                 return JsonResponse({"error": "Access denied"}, status=403)
 
         sessions = Session.objects.filter(owner_id=student_id).order_by("-created_at")
@@ -953,15 +962,14 @@ def api_session_messages(request, session_id):
         allowed = True
     elif is_teacher_or_admin(request.user):
         allowed = True
-        # Non-admin teachers must be assigned to that student
+        # Staff other than the district admin must be able to see that student
         if not is_admin(request.user):
             try:
-                teacher_profile = TeacherProfile.objects.get(user=request.user)
                 student_profile = StudentProfile.objects.get(user=session.owner)
-            except (TeacherProfile.DoesNotExist, StudentProfile.DoesNotExist):
+            except StudentProfile.DoesNotExist:
                 return JsonResponse({"error": "Access denied"}, status=403)
 
-            if student_profile.teacher_id != teacher_profile.id:
+            if not can_view_student(request.user, student_profile):
                 return JsonResponse({"error": "Access denied"}, status=403)
 
     if not allowed:
