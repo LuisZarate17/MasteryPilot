@@ -6,15 +6,21 @@ from django.contrib.auth import get_user_model, login
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
-from django.db.models import Sum
+from django.db import transaction
+from django.db.models import Prefetch, Q, Sum
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_http_methods
 import os
 
 from ..forms import SignupForm
-from ..models import AdminProfile, Quiz, StudentProfile, StudentProgress, TeacherProfile
-from ..utils import is_admin, is_teacher_or_admin
+from ..models import (
+    AdminProfile, Enrollment, Quiz, School, Section, StudentProfile, StudentProgress,
+    TeacherProfile,
+)
+from ..utils import (
+    is_admin, is_school_admin, is_teacher_or_admin, school_admin_school, visible_students,
+)
 
 # Fewest graded questions before a low quiz average flags a student for
 # intervention; one wrong answer on a one-question quiz is not a trend.
@@ -58,6 +64,16 @@ def _may_manage(actor, target) -> bool:
     return actor.is_superuser or not target.is_superuser
 
 
+def _school_from_post(raw):
+    """(School or None, found). An empty value means no school and counts as found."""
+    if raw in (None, "", "undefined"):
+        return None, True
+    try:
+        return School.objects.get(id=int(raw)), True
+    except (ValueError, School.DoesNotExist):
+        return None, False
+
+
 def signup(request):
     if not settings.ALLOW_SIGNUP:
         raise Http404("Sign-up is disabled")
@@ -85,16 +101,26 @@ def dashboard_page(request):
 
     is_teacher_flag = teacher_profile is not None
 
-    # Provide all students to admins
-    if is_admin_flag:
-        students = StudentProfile.objects.select_related("user", "teacher").all()
-    # Provide only assigned students to teachers
-    elif is_teacher_flag:
-        students = StudentProfile.objects.select_related("user", "teacher").filter(
-            teacher=teacher_profile
-        )
-    else:
-        students = StudentProfile.objects.none()
+    # Everyone sees the students visible_students allows them: all of them for
+    # the district admin, their school's for a school admin, their sections'
+    # for a teacher.
+    # Each student's enrolments are narrowed to what this viewer may know
+    # about, so a teacher is not shown a student's other teachers' courses.
+    # They arrive as `shown_enrollments`; the template never sees the rest.
+    shown = Enrollment.objects.select_related("section__course", "section__teacher__user")
+    if not is_admin_flag:
+        scope = Q(pk__in=[])
+        if teacher_profile is not None:
+            scope |= Q(section__teacher=teacher_profile)
+        school = school_admin_school(request.user)
+        if school is not None:
+            scope |= Q(course__school=school)
+        shown = shown.filter(scope)
+    students = (
+        visible_students(request.user)
+        .select_related("user", "school")
+        .prefetch_related(Prefetch("enrollments", queryset=shown, to_attr="shown_enrollments"))
+    )
 
     files = []
     if os.path.exists(settings.CURRICULUM_ROOT):
@@ -139,7 +165,16 @@ def dashboard_page(request):
         "curriculum_files": files,
         "is_admin": is_admin_flag,
         "is_teacher": is_teacher_flag,
+        "is_school_admin": is_school_admin(request.user),
     }
+
+    if is_admin_flag:
+        # For the account modals' school selects and section checkboxes.
+        context["schools"] = School.objects.all()
+        context["sections"] = list(
+            Section.objects.select_related("course__school", "teacher__user")
+            .order_by("course__school__name", "course__name")
+        )
 
     return render(request, "dashboard_admin_mentor.html", context)
 
@@ -163,7 +198,7 @@ def account_create(request):
     password = request.POST.get("password") or ""
 
     grade = (request.POST.get("grade") or "").strip()
-    classes = (request.POST.get("classes") or "").strip()
+    school_id_raw = request.POST.get("school")
 
     if not role or not username or not password:
         messages.error(request, "Role, username and password are required.")
@@ -176,6 +211,13 @@ def account_create(request):
     if User.objects.filter(username=username).exists():
         messages.error(request, f"The username {username} is already taken.")
         return redirect("dashboard")
+
+    school = None
+    if role == "student":
+        school, school_found = _school_from_post(school_id_raw)
+        if not school_found:
+            messages.error(request, "That school was not found.")
+            return redirect("dashboard")
 
     _, first_name, last_name = _split_full_name(full_name)
 
@@ -210,7 +252,7 @@ def account_create(request):
             user=user,
             display_name=display_name,
             grade=grade,
-            classes=classes,
+            school=school,
         )
 
     messages.success(request, f"Created {role} account {username}.")
@@ -292,8 +334,8 @@ def account_delete(request):
 @user_passes_test(is_admin)
 def student_edit(request):
     student_id_raw = request.POST.get("student_id")
-    classes = (request.POST.get("classes") or "").strip()
-    teacher_id_raw = request.POST.get("teacher_id")
+    school_id_raw = request.POST.get("school")
+    section_id_raws = request.POST.getlist("section_ids")
     pw = request.POST.get("password")
     pwc = request.POST.get("password_confirm")
 
@@ -308,8 +350,15 @@ def student_edit(request):
     except StudentProfile.DoesNotExist:
         return redirect("dashboard")
 
+    # The form always posts `school` (empty means no school), so a request
+    # without the key is not from the form; saving it would wipe the student's
+    # school and sections.
+    if "school" not in request.POST:
+        messages.error(request, "No school was submitted, so nothing was changed.")
+        return redirect("dashboard")
+
     # A submitted password is checked before anything is saved, so a rejected
-    # change does not leave the class or teacher edits half applied.
+    # change does not leave the school or section edits half applied.
     password_submitted = bool(pw or pwc)
     if password_submitted:
         problem = None
@@ -325,26 +374,62 @@ def student_edit(request):
             messages.error(request, problem)
             return redirect("dashboard")
 
-    student.classes = classes
+    school, school_found = _school_from_post(school_id_raw)
+    if not school_found:
+        messages.error(request, "That school was not found.")
+        return redirect("dashboard")
 
-    # Clean teacher id too
-    teacher = None
-    if teacher_id_raw not in (None, "", "undefined"):
+    # Validate every checked section before changing anything. An id that is
+    # not a number or does not fit the database's integer column cannot name a
+    # section; the latter would otherwise raise OverflowError in the query.
+    section_ids = set()
+    for raw in section_id_raws:
         try:
-            teacher_id = int(teacher_id_raw)
-            teacher = TeacherProfile.objects.get(id=teacher_id)
-        except (ValueError, TeacherProfile.DoesNotExist):
-            teacher = None
+            section_id = int(raw)
+        except ValueError:
+            section_id = None
+        if section_id is None or not -(2**63) <= section_id < 2**63:
+            messages.error(request, "One of the sections was not found.")
+            return redirect("dashboard")
+        section_ids.add(section_id)
+    sections = list(
+        Section.objects.select_related("course__school", "teacher__user").filter(id__in=section_ids)
+    )
+    if len(sections) != len(section_ids):
+        messages.error(request, "One of the sections was not found.")
+        return redirect("dashboard")
 
-    student.teacher = teacher
+    seen_courses = set()
+    for section in sections:
+        if section.course.school_id != (school.id if school else None):
+            messages.error(
+                request,
+                f"{section} ({section.course.school.name}) is not in the student's school.",
+            )
+            return redirect("dashboard")
+        if section.course_id in seen_courses:
+            messages.error(
+                request,
+                f"Pick only one section of {section.course.name}; a student is in one section per course.",
+            )
+            return redirect("dashboard")
+        seen_courses.add(section.course_id)
+
+    student.school = school
     # Only touch the password when one was actually submitted. The form posts
-    # no password fields when the admin is just reassigning a teacher, and
+    # no password fields when the admin is just changing sections, and
     # `pw == pwc` was true for None == None — which called set_password(None)
     # and silently left the account with an unusable password.
     if password_submitted:
         student.user.set_password(pw)
-    student.save()
-    student.user.save()
+    with transaction.atomic():
+        student.save()
+        student.user.save()
+        student.enrollments.exclude(section__in=sections).delete()
+        already = set(student.enrollments.values_list("section_id", flat=True))
+        for section in sections:
+            if section.id not in already:
+                Enrollment.objects.create(student=student, section=section)
 
     name = student.display_name or student.user.username
     messages.success(request, f"Saved changes for {name}.")

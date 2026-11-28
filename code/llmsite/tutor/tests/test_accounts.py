@@ -17,9 +17,7 @@ class SignupNameTests(MasteryPilotTestCase):
             "email": "ada@example.com",
             "password1": "ComplexPass123!",
             "password2": "ComplexPass123!",
-            "school": "WSU",
             "grade": "Senior",
-            "classes": "Math, CS",
         })
 
         self.assertEqual(response.status_code, 302)
@@ -31,6 +29,7 @@ class SignupNameTests(MasteryPilotTestCase):
         self.assertEqual(user.first_name, "Ada")
         self.assertEqual(user.last_name, "Lovelace")
         self.assertEqual(profile.display_name, "Ada Lovelace")
+        self.assertIsNone(profile.school)
 
 
 class AccountCreateNameTests(MasteryPilotTestCase):
@@ -46,7 +45,6 @@ class AccountCreateNameTests(MasteryPilotTestCase):
             "email": "grace@example.com",
             "password": "ComplexPass123!",
             "grade": "Junior",
-            "classes": "OS, Compilers",
         })
 
         self.assertEqual(response.status_code, 302)
@@ -85,6 +83,10 @@ class StudentEditTests(MasteryPilotTestCase):
     def setUp(self):
         self.admin = self.make_admin("edit_admin")
         self.teacher = self.make_teacher("edit_teacher")
+        self.school = self.make_school("Edit School")
+        self.section = self.make_section(
+            self.make_course(self.school, "Algebra"), self.teacher
+        )
         self.student = self.make_student("edit_student")
         self.profile = self.student.studentprofile
         self.client.force_login(self.admin)
@@ -93,43 +95,47 @@ class StudentEditTests(MasteryPilotTestCase):
         data.setdefault("student_id", self.profile.id)
         return self.client.post(reverse("student_edit"), data)
 
-    def test_editing_classes_without_a_password_leaves_login_working(self):
+    def test_editing_sections_without_a_password_leaves_login_working(self):
         """Regression: `pw == pwc` was True for None == None.
 
-        The form posts no password fields when an admin is only reassigning a
-        teacher or editing classes, so this called set_password(None) and left
-        the student unable to log in at all.
+        The form posts no password fields when an admin is only changing a
+        student's school or sections, so this called set_password(None) and
+        left the student unable to log in at all.
         """
-        self.post(classes="Algebra, Geometry")
+        self.post(school=self.school.id, section_ids=[self.section.id])
 
         self.student.refresh_from_db()
         self.assertTrue(self.student.check_password(PASSWORD))
         self.profile.refresh_from_db()
-        self.assertEqual(self.profile.classes, "Algebra, Geometry")
+        self.assertEqual(self.profile.school, self.school)
+        self.assertEqual(
+            list(self.profile.enrollments.values_list("section", flat=True)),
+            [self.section.id],
+        )
 
     def test_blank_password_fields_do_not_reset_the_password(self):
-        self.post(classes="Algebra", password="", password_confirm="")
+        self.post(school=self.school.id, password="", password_confirm="")
 
         self.student.refresh_from_db()
         self.assertTrue(self.student.check_password(PASSWORD))
 
     def test_a_matching_password_pair_is_applied(self):
-        self.post(password="BrandNewPass456!", password_confirm="BrandNewPass456!")
+        self.post(school="", password="BrandNewPass456!", password_confirm="BrandNewPass456!")
 
         self.student.refresh_from_db()
         self.assertTrue(self.student.check_password("BrandNewPass456!"))
 
     def test_a_mismatched_password_pair_is_ignored(self):
-        self.post(password="BrandNewPass456!", password_confirm="Different789!")
+        self.post(school="", password="BrandNewPass456!", password_confirm="Different789!")
 
         self.student.refresh_from_db()
         self.assertTrue(self.student.check_password(PASSWORD))
 
-    def test_a_teacher_can_be_assigned(self):
-        self.post(classes="Algebra", teacher_id=self.teacher.teacherprofile.id)
+    def test_a_student_can_be_put_in_a_teachers_section(self):
+        self.post(school=self.school.id, section_ids=[self.section.id])
 
         self.profile.refresh_from_db()
-        self.assertEqual(self.profile.teacher, self.teacher.teacherprofile)
+        self.assertEqual(self.profile.enrollments.get().section.teacher, self.teacher.teacherprofile)
 
     def test_an_unknown_student_id_redirects_without_raising(self):
         response = self.client.post(reverse("student_edit"), {"student_id": "999999"})

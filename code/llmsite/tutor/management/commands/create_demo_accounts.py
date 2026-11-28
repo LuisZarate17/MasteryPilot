@@ -16,28 +16,36 @@ from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from tutor.models import AdminProfile, StudentProfile, TeacherProfile
+from tutor.models import (
+    AdminProfile, Course, Enrollment, School, SchoolAdminProfile, Section,
+    StudentProfile, TeacherProfile,
+)
 
 User = get_user_model()
 
 TEACHER_USERNAME = "demo_teacher"
+SCHOOL_NAME = "Demo School"
+COURSE_NAMES = ["Algebra 1", "Biology"]
+# The demo teacher teaches this course; Biology has no teacher.
+TAUGHT_COURSE = "Algebra 1"
 
-# username, role, display name, first name, last name, grade, classes, teacher.
-# demo_student3 has no teacher, to test that teachers cannot see unassigned
-# students.
+# username, role, display name, first name, last name, grade, enrolled.
+# Every student is in the demo school. demo_student3 is not enrolled in the
+# demo teacher's section, to test that teachers cannot see students outside
+# their sections (the school admin still can).
 DEMO_ACCOUNTS = [
-    ("demo_admin", "admin", "Demo Admin", "Demo", "Admin", "", "", False),
-    (TEACHER_USERNAME, "teacher", "Demo Teacher", "Demo", "Teacher", "", "", False),
-    ("demo_student", "student", "Demo Student", "Demo", "Student", "9",
-     "Algebra I; Biology", True),
-    ("demo_student2", "student", "Demo Student Two", "Demo", "Student Two", "10",
-     "Geometry; Chemistry", True),
-    ("demo_student3", "student", "Demo Student Three", "Demo", "Student Three", "",
+    ("demo_admin", "admin", "Demo Admin", "Demo", "Admin", "", False),
+    ("demo_school_admin", "school_admin", "Demo School Admin", "Demo", "School Admin",
      "", False),
+    (TEACHER_USERNAME, "teacher", "Demo Teacher", "Demo", "Teacher", "", False),
+    ("demo_student", "student", "Demo Student", "Demo", "Student", "9", True),
+    ("demo_student2", "student", "Demo Student Two", "Demo", "Student Two", "10", True),
+    ("demo_student3", "student", "Demo Student Three", "Demo", "Student Three", "", False),
 ]
 
 PROFILE_MODELS = {
     "admin": AdminProfile,
+    "school_admin": SchoolAdminProfile,
     "teacher": TeacherProfile,
     "student": StudentProfile,
 }
@@ -52,7 +60,10 @@ def _role_of(user):
 
 
 class Command(BaseCommand):
-    help = "Create demo admin, teacher and student accounts (local testing only; needs DEBUG)"
+    help = (
+        "Create a demo school with admin, school admin, teacher and student accounts "
+        "(local testing only; needs DEBUG)"
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -108,8 +119,14 @@ class Command(BaseCommand):
                         f"{role}. Nothing was changed."
                     )
 
-            teacher_profile = None
-            for username, role, display, first, last, grade, classes, assigned in DEMO_ACCOUNTS:
+            school, _ = School.objects.get_or_create(name=SCHOOL_NAME)
+            courses = {
+                name: Course.objects.get_or_create(school=school, name=name)[0]
+                for name in COURSE_NAMES
+            }
+
+            section = None
+            for username, role, display, first, last, grade, enrolled in DEMO_ACCOUNTS:
                 user = User.objects.filter(username=username).first()
                 if user is not None:
                     status = "exists"
@@ -128,6 +145,10 @@ class Command(BaseCommand):
                     status = "created"
                     if role == "admin":
                         AdminProfile.objects.create(user=user, display_name=display)
+                    elif role == "school_admin":
+                        SchoolAdminProfile.objects.create(
+                            user=user, school=school, display_name=display
+                        )
                     elif role == "teacher":
                         TeacherProfile.objects.create(user=user, display_name=display)
                     else:
@@ -135,18 +156,27 @@ class Command(BaseCommand):
                             user=user,
                             display_name=display,
                             grade=grade,
-                            classes=classes,
-                            teacher=teacher_profile if assigned else None,
+                            school=school,
                         )
 
                 if role == "teacher":
-                    teacher_profile = TeacherProfile.objects.get(user=user)
+                    section, _ = Section.objects.get_or_create(
+                        course=courses[TAUGHT_COURSE],
+                        teacher=TeacherProfile.objects.get(user=user),
+                    )
 
                 teacher_name = "-"
                 if role == "student":
-                    profile = StudentProfile.objects.select_related("teacher__user").get(user=user)
-                    if profile.teacher_id:
-                        teacher_name = profile.teacher.user.username
+                    profile = StudentProfile.objects.get(user=user)
+                    if enrolled and section is not None:
+                        Enrollment.objects.get_or_create(
+                            student=profile, course=section.course, defaults={"section": section}
+                        )
+                    teachers = [
+                        e.section.teacher.user.username
+                        for e in profile.enrollments.select_related("section__teacher__user")
+                    ]
+                    teacher_name = ", ".join(teachers) or "-"
                 rows.append((username, role, teacher_name, status))
 
         self.stdout.write("")

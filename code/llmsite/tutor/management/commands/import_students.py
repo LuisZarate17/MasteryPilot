@@ -3,7 +3,10 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
-from tutor.models import AdminProfile, StudentProfile, TeacherProfile
+from tutor.models import (
+    AdminProfile, Course, Enrollment, School, SchoolAdminProfile, Section,
+    StudentProfile, TeacherProfile,
+)
 import csv
 
 REQUIRED_COLUMNS = {"username", "password"}
@@ -23,6 +26,10 @@ def _split_full_name(full_name: str) -> tuple[str, str]:
 class Command(BaseCommand):
     help = (
         "Import student accounts from a CSV file. "
+        "Required columns: username, password. Optional: full_name, email, "
+        "grade, school, course, teacher. school must name an existing school. "
+        "course needs school and teacher too: it enrols the student in that "
+        "teacher's section of the course (teacher is a username). "
         "See sample_data/students.sample.csv for the expected columns."
     )
 
@@ -37,6 +44,43 @@ class Command(BaseCommand):
                 "credential a student has already changed."
             ),
         )
+
+    @staticmethod
+    def _resolve_school_and_section(row):
+        """(school, section, problem) for a row; problem is a message or None.
+
+        Blank school and course columns give (None, None, None). A blank school
+        leaves a student's existing school alone.
+        """
+        school_name = (row.get("school") or "").strip()
+        course_name = (row.get("course") or "").strip()
+        teacher_name = (row.get("teacher") or "").strip()
+
+        school = None
+        if school_name:
+            school = School.objects.filter(name=school_name).first()
+            if school is None:
+                return None, None, f"unknown school {school_name!r}"
+
+        if not course_name:
+            return school, None, None
+
+        if school is None or not teacher_name:
+            return None, None, "course needs both school and teacher to be given"
+
+        course = Course.objects.filter(school=school, name=course_name).first()
+        if course is None:
+            return None, None, f"school {school_name!r} has no course {course_name!r}"
+
+        section = Section.objects.filter(
+            course=course, teacher__user__username=teacher_name
+        ).first()
+        if section is None:
+            return None, None, (
+                f"teacher {teacher_name!r} has no section of "
+                f"{course_name!r} at {school_name!r}"
+            )
+        return school, section, None
 
     @transaction.atomic
     def handle(self, *args, **options):
@@ -64,12 +108,23 @@ class Command(BaseCommand):
                     "See sample_data/students.sample.csv."
                 )
 
+            if "classes" in (reader.fieldnames or []):
+                self.stdout.write(self.style.WARNING(
+                    "The classes column is ignored; enrol students with the "
+                    "school, course and teacher columns instead."
+                ))
+
             for line_number, row in enumerate(reader, start=2):
                 username = (row.get("username") or "").strip()
                 password = row.get("password") or ""
 
                 if not username:
                     errors.append(f"line {line_number}: blank username")
+                    continue
+
+                school, section, problem = self._resolve_school_and_section(row)
+                if problem:
+                    errors.append(f"line {line_number} ({username}): {problem}")
                     continue
 
                 full_name = (row.get("full_name") or "").strip()
@@ -81,6 +136,7 @@ class Command(BaseCommand):
                     or user.is_staff
                     or TeacherProfile.objects.filter(user=user).exists()
                     or AdminProfile.objects.filter(user=user).exists()
+                    or SchoolAdminProfile.objects.filter(user=user).exists()
                 ):
                     errors.append(
                         f"line {line_number} ({username}): this username "
@@ -110,10 +166,20 @@ class Command(BaseCommand):
                 profile.display_name = (
                     full_name or user.get_full_name() or user.username
                 )
-                profile.school = row.get("school", "")
+                if school is not None:
+                    profile.school = school
                 profile.grade = row.get("grade", "")
-                profile.classes = row.get("classes", "")
                 profile.save()
+
+                if school is not None:
+                    # A student's enrolments are all in courses of their
+                    # school, so a move drops the ones left behind.
+                    profile.enrollments.exclude(course__school=school).delete()
+
+                if section is not None:
+                    # One section per course: replace any other enrolment in it.
+                    profile.enrollments.filter(course=section.course).delete()
+                    Enrollment.objects.create(student=profile, section=section)
 
                 if created:
                     action = "CREATED"

@@ -6,8 +6,8 @@ from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_http_methods
 
-from ..models import Session, StudentProfile, StudentProgress, TeacherProfile
-from ..utils import calculate_student_progress, is_admin, is_teacher_or_admin
+from ..models import Session, StudentProfile, StudentProgress
+from ..utils import calculate_student_progress, can_view_student, is_admin, is_teacher_or_admin
 
 
 @login_required
@@ -86,15 +86,14 @@ def progress_detail(request):
             student_user = User.objects.get(id=student_id)
             
             if not is_admin(request.user):
-                teacher_profile = TeacherProfile.objects.get(user=request.user)
                 student_profile = StudentProfile.objects.get(user=student_user)
-                if student_profile.teacher != teacher_profile:
+                if not can_view_student(request.user, student_profile):
                     return JsonResponse({'error': 'Access denied'}, status=403)
             
             target_user = student_user
         # ValueError covers a non-numeric student_id: User.objects.get(id="abc")
         # raises it rather than DoesNotExist, which used to escape as a 500.
-        except (ValueError, User.DoesNotExist, TeacherProfile.DoesNotExist, StudentProfile.DoesNotExist):
+        except (ValueError, User.DoesNotExist, StudentProfile.DoesNotExist):
             return JsonResponse({'error': 'Student not found'}, status=404)
     else:
         target_user = request.user

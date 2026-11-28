@@ -17,7 +17,10 @@ Assert on explicit usernames, never on absolute counts.
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 
-from ..models import AdminProfile, Chat, Quiz, Session, StudentProfile, TeacherProfile
+from ..models import (
+    AdminProfile, Chat, Course, Enrollment, Quiz, School, SchoolAdminProfile,
+    Section, Session, StudentProfile, TeacherProfile,
+)
 
 PASSWORD = "ComplexPass123!"
 
@@ -59,9 +62,48 @@ class MasteryPilotTestCase(TestCase):
 
     @classmethod
     def make_student(cls, username="student", teacher=None, **profile_kwargs):
+        """A student. With *teacher* (a TeacherProfile), enrol them in that
+        teacher's section of "Test Course" at "Test School" (made on demand)."""
         user = cls.make_user(username)
         profile_kwargs.setdefault("display_name", username.title())
-        StudentProfile.objects.create(user=user, teacher=teacher, **profile_kwargs)
+        if teacher is not None:
+            school = cls.make_school("Test School")
+            profile_kwargs.setdefault("school", school)
+        StudentProfile.objects.create(user=user, **profile_kwargs)
+        if teacher is not None:
+            course = cls.make_course(school, "Test Course")
+            cls.enrol(user, cls.make_section(course, teacher))
+        return user
+
+    @staticmethod
+    def make_school(name="Test School"):
+        return School.objects.get_or_create(name=name)[0]
+
+    @staticmethod
+    def make_course(school, name="Test Course"):
+        return Course.objects.get_or_create(school=school, name=name)[0]
+
+    @staticmethod
+    def make_section(course, teacher):
+        """*teacher* is a TeacherProfile or the teacher's User."""
+        if not isinstance(teacher, TeacherProfile):
+            teacher = teacher.teacherprofile
+        return Section.objects.get_or_create(course=course, teacher=teacher)[0]
+
+    @staticmethod
+    def enrol(student, section):
+        """*student* is a StudentProfile or the student's User."""
+        if not isinstance(student, StudentProfile):
+            student = student.studentprofile
+        return Enrollment.objects.create(student=student, section=section)
+
+    @classmethod
+    def make_school_admin(cls, username="school_admin", school=None, **profile_kwargs):
+        user = cls.make_user(username)
+        profile_kwargs.setdefault("display_name", username.title())
+        SchoolAdminProfile.objects.create(
+            user=user, school=school or cls.make_school(), **profile_kwargs
+        )
         return user
 
     @classmethod

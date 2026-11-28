@@ -163,8 +163,13 @@ class AnswerKeyIsWithheldTests(QuizChatTestCase):
 
     def test_a_teacher_sees_the_key_of_an_unanswered_quiz(self):
         teacher = self.make_teacher("integrity_teacher")
-        self.student.studentprofile.teacher = teacher.teacherprofile
+        school = self.make_school("Integrity School")
+        self.student.studentprofile.school = school
         self.student.studentprofile.save()
+        self.enrol(
+            self.student,
+            self.make_section(self.make_course(school, "Integrity Course"), teacher),
+        )
         self.ask_for_quiz()
 
         payload = self.messages(user=teacher)

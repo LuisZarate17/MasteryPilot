@@ -60,7 +60,7 @@ Role behavior is implemented in custom profile models:
 - Curriculum upload and viewing.
 - Curriculum deletion for admins.
 - Account creation and deletion.
-- Student editing for classes and teacher assignment.
+- Student editing for school and section enrolment.
 - Chat export in CSV or JSON.
 
 ### Operational

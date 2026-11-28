@@ -24,6 +24,7 @@ import json
 
 from ..models import AdminProfile, Chat, QuizAnswer, StudentProfile, TeacherProfile
 from .base import PASSWORD, FakeAdapter, MasteryPilotTestCase
+from .test_schools_sections import SchoolsWorldMixin
 
 
 class RoleHelperTests(MasteryPilotTestCase):
@@ -338,6 +339,120 @@ class SuperuserAccessTests(MasteryPilotTestCase):
         )
 
         self.assertEqual(response.status_code, 200)
+
+
+class SchoolAdminAccessTests(SchoolsWorldMixin, MasteryPilotTestCase):
+    """A school admin sees their school's students and is refused the rest.
+
+    Refusals use the same status codes a teacher gets for a student outside
+    their sections: 403 on every endpoint here.
+    """
+
+    def setUp(self):
+        self.build_world()
+        self.boss = self.make_school_admin("perm_alpha_boss", self.alpha)
+        self.ada_session = self.make_session(self.ada, title="Ada work")
+        self.cy_session = self.make_session(self.cy, title="Cy work")
+        self.client.force_login(self.boss)
+
+    def test_school_admin_reaches_staff_pages(self):
+        for name in ("dashboard", "chat_history"):
+            with self.subTest(view=name):
+                self.assertEqual(self.client.get(reverse(name)).status_code, 200)
+
+    def test_school_admin_is_redirected_off_the_student_chat_page(self):
+        response = self.client.get(reverse("chat"))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("dashboard"), response["Location"])
+
+    def test_school_admin_lists_sessions_for_a_student_of_their_school(self):
+        response = self.client.get(reverse("api_list_sessions"), {"student_id": self.ada.id})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [s["title"] for s in json.loads(response.content)["sessions"]], ["Ada work"]
+        )
+
+    def test_school_admin_cannot_list_sessions_of_another_schools_student(self):
+        response = self.client.get(reverse("api_list_sessions"), {"student_id": self.cy.id})
+
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn("Cy work", response.content.decode())
+
+    def test_school_admin_cannot_enumerate_a_teachers_sessions(self):
+        """A non-student target has no StudentProfile, so it must 403 too."""
+        response = self.client.get(reverse("api_list_sessions"), {"student_id": self.ms_a.id})
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_school_admin_reads_a_session_of_their_school(self):
+        response = self.client.get(reverse("api_session_messages", args=[self.ada_session.id]))
+
+        self.assertEqual(response.status_code, 200)
+
+    def test_school_admin_cannot_read_another_schools_session(self):
+        response = self.client.get(reverse("api_session_messages", args=[self.cy_session.id]))
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_school_admin_views_progress_of_their_schools_student(self):
+        response = self.client.get(reverse("progress_detail"), {"student_id": self.ada.id})
+
+        self.assertEqual(response.status_code, 200)
+
+    def test_school_admin_cannot_view_another_schools_progress(self):
+        response = self.client.get(reverse("progress_detail"), {"student_id": self.cy.id})
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_school_admin_exports_their_schools_student_but_not_another(self):
+        url = reverse("api_export_chats")
+
+        mine = self.client.get(url, {"student_id": self.ada.id, "format": "json"})
+        theirs = self.client.get(url, {"student_id": self.cy.id, "format": "json"})
+
+        self.assertEqual(mine.status_code, 200)
+        self.assertEqual(theirs.status_code, 403)
+
+    def test_school_admin_sees_a_student_who_is_enrolled_in_nothing(self):
+        # dee has no enrolments; a teacher could not see her, a school admin can.
+        response = self.client.get(reverse("api_list_sessions"), {"student_id": self.dee.id})
+
+        self.assertEqual(response.status_code, 200)
+
+    def test_school_admin_cannot_delete_curriculum(self):
+        self.assertEqual(self.client.post(reverse("curriculum_delete")).status_code, 302)
+
+    def test_school_admin_cannot_reach_admin_account_endpoints(self):
+        for name in ("account_create", "account_delete", "student_edit"):
+            with self.subTest(view=name):
+                self.assertEqual(self.client.post(reverse(name)).status_code, 302)
+
+
+class TeacherNeedsASectionTests(SchoolsWorldMixin, MasteryPilotTestCase):
+    """A teacher with no sections is staff who can see no students."""
+
+    def setUp(self):
+        self.build_world()
+        self.newbie = self.make_teacher("perm_newbie")
+        self.client.force_login(self.newbie)
+
+    def test_teacher_without_sections_reaches_the_dashboard_with_an_empty_roster(self):
+        response = self.client.get(reverse("dashboard"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(list(response.context["students"]), [])
+
+    def test_teacher_without_sections_is_refused_every_student(self):
+        self.make_session(self.ada)
+        for url, params, expected in (
+            (reverse("api_list_sessions"), {"student_id": self.ada.id}, 403),
+            (reverse("progress_detail"), {"student_id": self.ada.id}, 403),
+            (reverse("api_export_chats"), {"student_id": self.ada.id}, 403),
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url, params).status_code, expected)
 
 
 class CrossStudentSessionTests(MasteryPilotTestCase):

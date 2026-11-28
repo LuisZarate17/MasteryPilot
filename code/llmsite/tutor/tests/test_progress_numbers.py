@@ -251,18 +251,22 @@ class CompletionTests(MasteryPilotTestCase):
 
 
 class DashboardAttributeEscapingTests(MasteryPilotTestCase):
-    def test_classes_reach_the_data_attribute_unmangled(self):
+    def enrolled_student(self, username, teacher, course_name):
+        """A student in *teacher*'s section of a course called *course_name*."""
+        school = self.make_school("Esc School")
+        student = self.make_student(username, school=school)
+        section = self.make_section(self.make_course(school, course_name), teacher)
+        self.enrol(student, section)
+        return student, section
+
+    def test_sections_reach_the_page_unmangled(self):
         teacher = self.make_teacher("esc_teacher")
-        self.make_student(
-            "esc_student",
-            teacher=teacher.teacherprofile,
-            classes="Pre-Calculus; History",
-        )
+        self.enrolled_student("esc_student", teacher, "Pre-Calculus; History")
         self.client.force_login(teacher)
 
         response = self.client.get(reverse("dashboard"))
 
-        self.assertContains(response, 'data-classes="Pre-Calculus; History"')
+        self.assertContains(response, "Pre-Calculus; History \u2014 Esc_Teacher")
         self.assertNotContains(response, "\\u002D")
 
     def test_every_admin_edit_attribute_is_unmangled(self):
@@ -270,33 +274,36 @@ class DashboardAttributeEscapingTests(MasteryPilotTestCase):
         # back by student_edit) and the teacher/admin password buttons.
         admin = self.make_admin("esc_admin", display_name="Ann-Marie; Admin")
         teacher = self.make_teacher("esc_teacher2", display_name="Jo-Ann; Teacher")
-        self.make_student(
-            "esc_student2",
-            teacher=teacher.teacherprofile,
-            classes="Pre-Calculus; History",
+        student, section = self.enrolled_student(
+            "esc_student2", teacher, "Pre-Calculus; History"
         )
         self.client.force_login(admin)
 
         response = self.client.get(reverse("dashboard"))
 
-        # One Chat History button and one Edit button carry the classes.
-        self.assertContains(response, 'data-classes="Pre-Calculus; History"', count=2)
+        # The Edit button carries the student's school and section ids.
+        self.assertContains(
+            response, f'data-school-id="{student.studentprofile.school_id}"', count=1
+        )
+        self.assertContains(response, f'data-section-ids="{section.id}"', count=1)
+        # The student's sections are listed in the students table and in the
+        # accounts table.
+        self.assertContains(response, "Pre-Calculus; History \u2014 Jo-Ann; Teacher", count=2)
         self.assertContains(response, 'data-display-name="Jo-Ann; Teacher"')
         self.assertContains(response, 'data-display-name="Ann-Marie; Admin"')
         self.assertNotContains(response, "\\u00")
 
-    def test_markup_in_classes_still_cannot_leave_the_attribute(self):
-        # Without escapejs, Django's HTML autoescaping is what keeps a quote
-        # from closing the attribute.
+    def test_markup_in_a_course_name_cannot_inject_html(self):
+        # Django's HTML autoescaping is what keeps a quote or a tag in a course
+        # name from reaching the page as markup.
         admin = self.make_admin("esc_admin3")
-        self.make_student("esc_student3", classes='"><img src=x onerror=alert(1)>')
+        teacher = self.make_teacher("esc_teacher3")
+        self.enrolled_student("esc_student3", teacher, '"><img src=x onerror=alert(1)>')
         self.client.force_login(admin)
 
         response = self.client.get(reverse("dashboard"))
 
-        self.assertContains(
-            response, 'data-classes="&quot;&gt;&lt;img src=x onerror=alert(1)&gt;"'
-        )
+        self.assertContains(response, "&quot;&gt;&lt;img src=x onerror=alert(1)&gt;")
         self.assertNotContains(response, "<img src=x onerror")
 
 

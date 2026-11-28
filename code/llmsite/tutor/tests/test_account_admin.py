@@ -154,60 +154,72 @@ class StudentEditPasswordTests(AccountAdminTestCase):
         self.admin = self.make_admin("se_admin")
         self.student = self.make_student("se_student")
         self.profile = self.student.studentprofile
+        self.teacher = self.make_teacher("se_teacher")
+        self.school = self.make_school("Edit School")
+        self.section = self.make_section(
+            self.make_course(self.school, "Algebra"), self.teacher
+        )
         self.client.force_login(self.admin)
 
     def edit(self, **data):
         data.setdefault("student_id", self.profile.id)
         return self.post("student_edit", data)
 
+    def edits(self):
+        """The school and section a successful edit would have saved."""
+        return {"school": self.school.id, "section_ids": [self.section.id]}
+
+    def assertNothingSaved(self, profile):
+        profile.refresh_from_db()
+        self.assertIsNone(profile.school)
+        self.assertFalse(profile.enrollments.exists())
+
     def test_a_weak_password_saves_nothing(self):
         response = self.edit(
-            classes="Algebra",
+            **self.edits(),
             password=WEAK_PASSWORD,
             password_confirm=WEAK_PASSWORD,
         )
 
         self.assertPassword(self.student, PASSWORD)
-        self.profile.refresh_from_db()
-        self.assertEqual(self.profile.classes, "")
+        self.assertNothingSaved(self.profile)
         self.assertShown(response, "error", "too short")
 
     def test_a_mismatched_pair_saves_nothing(self):
-        teacher = self.make_teacher("se_teacher")
-
         response = self.edit(
-            classes="Algebra",
-            teacher_id=teacher.teacherprofile.id,
+            **self.edits(),
             password=NEW_PASSWORD,
             password_confirm="Different789!",
         )
 
         self.assertPassword(self.student, PASSWORD)
-        self.profile.refresh_from_db()
-        self.assertEqual(self.profile.classes, "")
-        self.assertIsNone(self.profile.teacher)
+        self.assertNothingSaved(self.profile)
         self.assertShown(response, "error", "The passwords do not match.")
 
     def test_one_field_alone_is_a_mismatch(self):
-        response = self.edit(classes="Algebra", password=NEW_PASSWORD)
+        response = self.edit(**self.edits(), password=NEW_PASSWORD)
 
         self.assertPassword(self.student, PASSWORD)
         self.assertShown(response, "error", "The passwords do not match.")
 
     def test_a_strong_password_is_applied_with_the_other_edits(self):
         response = self.edit(
-            classes="Algebra",
+            **self.edits(),
             password=NEW_PASSWORD,
             password_confirm=NEW_PASSWORD,
         )
 
         self.assertPassword(self.student, NEW_PASSWORD)
         self.profile.refresh_from_db()
-        self.assertEqual(self.profile.classes, "Algebra")
+        self.assertEqual(self.profile.school, self.school)
+        self.assertEqual(
+            list(self.profile.enrollments.values_list("section", flat=True)),
+            [self.section.id],
+        )
         self.assertShown(response, "success", "Saved changes for Se_Student.")
 
     def test_an_edit_without_a_password_shows_success(self):
-        response = self.edit(classes="Algebra")
+        response = self.edit(**self.edits())
 
         self.assertPassword(self.student, PASSWORD)
         self.assertShown(response, "success", "Saved changes for")
@@ -218,14 +230,13 @@ class StudentEditPasswordTests(AccountAdminTestCase):
 
         response = self.edit(
             student_id=superuser.studentprofile.id,
-            classes="Algebra",
+            **self.edits(),
             password=NEW_PASSWORD,
             password_confirm=NEW_PASSWORD,
         )
 
         self.assertPassword(superuser, PASSWORD)
-        superuser.studentprofile.refresh_from_db()
-        self.assertEqual(superuser.studentprofile.classes, "")
+        self.assertNothingSaved(superuser.studentprofile)
         self.assertShown(response, "error", "Only a superuser")
 
 

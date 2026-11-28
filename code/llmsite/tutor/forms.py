@@ -24,9 +24,7 @@ class MessageForm(forms.Form):
 
 class SignupForm(UserCreationForm):
     full_name = forms.CharField(max_length=200, required=False, help_text="Optional")
-    school = forms.CharField(max_length=200, required=False)
     grade = forms.CharField(max_length=50, required=False)
-    classes = forms.CharField(widget=forms.Textarea(attrs={"rows": 3}), required=False)
 
     class Meta(UserCreationForm.Meta):
         model = User
@@ -40,9 +38,7 @@ class SignupForm(UserCreationForm):
             "email",
             "password1",
             "password2",
-            "school",
             "grade",
-            "classes",
         ])
 
     def save(self, commit=True):
@@ -57,9 +53,7 @@ class SignupForm(UserCreationForm):
             StudentProfile.objects.create(
                 user=user,
                 display_name=display_name,
-                school=self.cleaned_data.get("school"),
                 grade=self.cleaned_data.get("grade"),
-                classes=self.cleaned_data.get("classes")
             )
         return user
     
