@@ -1,11 +1,13 @@
 # Executes the RAG path for real: a genuine embedding model and a genuine
 # FAISS index, which nothing else in this repository does.
 #
-# Dispatch-only, on purpose. tests.yml runs on every push with requirements.txt
+# Runs on manual dispatch and once a week on a schedule, never on push or pull
+# requests, on purpose. tests.yml runs on every push with requirements.txt
 # alone, and that job is what enforces the install contract — anything that
 # starts importing torch at module scope has to fail there. Running this one on
 # push would install the heavy stack alongside it and quietly destroy that
-# guarantee. So this is a button you press, not a gate.
+# guarantee. So this is a button you press (or a weekly check), not a gate.
+# GitHub pauses scheduled workflows after 60 days with no repository activity.
 #
 # Press it when: retrieval behaviour changed, chunking or ingestion changed, the
 # embedding model changed, or before publishing numbers about retrieval quality.
@@ -15,6 +17,8 @@
 name: rag-verify
 
 on:
+  schedule:
+    - cron: "0 6 * * 1"
   workflow_dispatch:
     inputs:
       top_k:
@@ -99,12 +103,12 @@ jobs:
         run: |
           python manage.py rag_eval \
             --verbosity 2 \
-            --top-k "${{ inputs.top_k }}" \
+            --top-k "${{ inputs.top_k || '5' }}" \
             --save-baseline rag-metrics.json \
             --json rag-detail.json
 
       - name: Upload the metrics
-        if: ${{ inputs.save_baseline }}
+        if: ${{ github.event_name == 'schedule' || inputs.save_baseline }}
         uses: actions/upload-artifact@v4
         with:
           name: rag-metrics

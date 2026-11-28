@@ -12,6 +12,10 @@ are easy to get wrong and are pinned deliberately:
 * A user with no profile at all is a de-facto student.
 """
 
+import os
+import shutil
+import tempfile
+
 from django.contrib.auth import get_user_model
 from django.test import override_settings
 from django.urls import reverse
@@ -533,3 +537,18 @@ class StudentCurriculumViewTests(MasteryPilotTestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response["Location"].startswith("/login/"))
+
+    def test_any_teacher_can_view_any_curriculum_file(self):
+        """By design: the curriculum is one shared corpus, not per-teacher."""
+        tmp = tempfile.mkdtemp(prefix="curriculum-perms-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        with open(os.path.join(tmp, "shared.txt"), "wb") as handle:
+            handle.write(b"shared curriculum bytes")
+        self.client.force_login(self.make_teacher("lone_teacher"))
+
+        with override_settings(CURRICULUM_ROOT=tmp):
+            response = self.client.get(reverse("curriculum_view", args=["shared.txt"]))
+            body = b"".join(response.streaming_content)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(body, b"shared curriculum bytes")

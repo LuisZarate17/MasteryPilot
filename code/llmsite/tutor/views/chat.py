@@ -807,6 +807,14 @@ def api_chat(request):
             assistant_reply_text = "Model error, please try again later."
             error_occurred = True
 
+    # An empty reply is a failed reply. Treated as a success it saved the
+    # student's message with no answer after it, which is the same two user
+    # turns in a row described below.
+    if not error_occurred and not (assistant_reply_text or "").strip():
+        logger.warning("The model returned an empty reply")
+        assistant_reply_text = "The tutor gave an empty reply. Please try again."
+        error_occurred = True
+
     # Persist to DB: only persist user + assistant when there was no model error.
     # A failed reply saves nothing, the student's message included. Saved alone
     # it left two user turns in a row in the history (Mistral's chat template

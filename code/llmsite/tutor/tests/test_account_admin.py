@@ -51,6 +51,15 @@ class PasswordChangeTests(AccountAdminTestCase):
         self.assertPassword(self.student, PASSWORD)
         self.assertShown(response, "error", "Enter a new password.")
 
+    def test_a_new_password_without_a_confirmation_keeps_the_old_password(self):
+        response = self.post("account_password_edit", {
+            "user_id": self.student.id,
+            "password": NEW_PASSWORD,
+        })
+
+        self.assertPassword(self.student, PASSWORD)
+        self.assertShown(response, "error", "The passwords do not match.")
+
     def test_a_mismatched_pair_leaves_the_password_unchanged(self):
         response = self.post("account_password_edit", {
             "user_id": self.student.id,

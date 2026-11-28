@@ -188,6 +188,25 @@ class FakeAdapter:
         # path that reaches the model without them is a bug.
         if not messages or messages[0].get("role") != "system":
             raise AssertionError("send_message called without a leading system prompt")
+        # Real Mistral chat templates reject a history that does not alternate
+        # user/assistant, so a code path that builds one must fail here too and
+        # not only in production. The last row has to be an assistant turn
+        # because new_message is appended as the next user turn.
+        for position, row in enumerate(messages[1:], start=1):
+            expected = "user" if position % 2 == 1 else "assistant"
+            role = row.get("role")
+            if role != expected:
+                raise AssertionError(
+                    f"send_message got two {role!r} turns in a row at position "
+                    f"{position}; real chat templates (Mistral) require strict "
+                    f"alternation (expected {expected!r})"
+                )
+        if len(messages) > 1 and messages[-1].get("role") != "assistant":
+            raise AssertionError(
+                f"send_message history ends with a {messages[-1].get('role')!r} "
+                f"turn at position {len(messages) - 1}; new_message is appended "
+                f"as a user turn, so the last row must be 'assistant'"
+            )
         self.send_message_calls.append(new_message)
         # What the view handed over as conversation state. Recorded rather than
         # ignored so a test can assert both reach the adapter.
