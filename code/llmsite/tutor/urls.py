@@ -6,7 +6,8 @@ from .views import (
     dashboard_page, account_create, account_delete, student_edit, account_password_edit,
     upload_curriculum, curriculum_delete, curriculum_view,
     api_session_messages, api_delete_session, api_list_sessions, api_rename_session, api_export_chats,
-    landing_page, progress_summary, progress_detail, chat_history
+    landing_page, progress_summary, progress_detail, chat_history,
+    manage_schools, manage_school,
 )
 
 urlpatterns = [
@@ -28,6 +29,8 @@ urlpatterns = [
     path("dashboard/edit_student", student_edit, name="student_edit"),
     path("dashboard/curriculum/upload", upload_curriculum, name="upload_curriculum"),
     path("dashboard/curriculum/delete", curriculum_delete, name="curriculum_delete"),
+    path("manage/schools/", manage_schools, name="manage_schools"),
+    path("manage/school/<int:school_id>/", manage_school, name="manage_school"),
     path("api/sessions/", api_list_sessions, name="api_list_sessions"),
     path("dashboard/curriculum/view/<str:filename>", curriculum_view, name="curriculum_view"),
     path("api/session/<uuid:session_id>/messages/", api_session_messages, name="api_session_messages"),

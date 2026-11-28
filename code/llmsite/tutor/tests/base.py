@@ -88,6 +88,8 @@ class MasteryPilotTestCase(TestCase):
         """*teacher* is a TeacherProfile or the teacher's User."""
         if not isinstance(teacher, TeacherProfile):
             teacher = teacher.teacherprofile
+        # A teacher can only teach where they work.
+        teacher.schools.add(course.school)
         return Section.objects.get_or_create(course=course, teacher=teacher)[0]
 
     @staticmethod

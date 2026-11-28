@@ -280,11 +280,15 @@ class DemoAccountsTests(MasteryPilotTestCase):
         self.assertIn("local testing", str(ctx.exception))
         self.assertFalse(self.demo_users().exists())
 
-    def test_creates_the_six_accounts_with_their_profiles(self):
+    def test_creates_the_eight_accounts_with_their_profiles(self):
         self.run_command("--password", self.STRONG)
 
-        self.assertEqual(self.demo_users().count(), 6)
-        self.assertTrue(AdminProfile.objects.filter(user__username="demo_admin").exists())
+        self.assertEqual(self.demo_users().count(), 8)
+        district = AdminProfile.objects.get(user__username="demo_district_admin")
+        self.assertEqual(district.display_name, "Demo District Admin")
+        self.assertEqual(
+            (district.user.first_name, district.user.last_name), ("Demo", "District Admin")
+        )
         school = School.objects.get(name="Demo School")
         self.assertEqual(
             SchoolAdminProfile.objects.get(user__username="demo_school_admin").school, school
@@ -306,6 +310,19 @@ class DemoAccountsTests(MasteryPilotTestCase):
         self.assertEqual(three.school, school)
         self.assertFalse(three.enrollments.exists())
 
+        school2 = School.objects.get(name="Demo School 2")
+        self.assertEqual(list(school2.courses.values_list("name", flat=True)), ["Geometry"])
+        teacher2 = TeacherProfile.objects.get(user__username="demo_teacher2")
+        self.assertEqual(teacher2.display_name, "Demo Teacher Two")
+        section2 = Section.objects.get(teacher=teacher2)
+        self.assertEqual((section2.course.name, section2.course.school), ("Geometry", school2))
+        four = StudentProfile.objects.get(user__username="demo_student4")
+        self.assertEqual((four.display_name, four.school, four.grade), ("Demo Student Four", school2, "11"))
+        self.assertEqual([e.section for e in four.enrollments.all()], [section2])
+        # Demo School 1 is as before: one section, with students one and two.
+        self.assertEqual(Section.objects.filter(course__school=school).count(), 1)
+        self.assertEqual(Enrollment.objects.count(), 3)
+
         for user in self.demo_users():
             self.assertFalse(user.is_superuser)
             self.assertFalse(user.is_staff)
@@ -319,6 +336,11 @@ class DemoAccountsTests(MasteryPilotTestCase):
         line = next(l for l in output.splitlines() if l.startswith("demo_student2"))
         self.assertIn("student", line)
         self.assertIn("demo_teacher", line)
+
+        line = next(l for l in output.splitlines() if l.startswith("demo_student4"))
+        self.assertIn("demo_teacher2", line)
+        for username in ("demo_district_admin", "demo_teacher2", "demo_student4"):
+            self.assertTrue(any(l.startswith(username) for l in output.splitlines()), username)
 
     def test_a_second_run_changes_nothing(self):
         self.run_command("--password", self.STRONG)
@@ -346,7 +368,7 @@ class DemoAccountsTests(MasteryPilotTestCase):
             ),
             profiles,
         )
-        self.assertEqual(output.count("exists"), 6)
+        self.assertEqual(output.count("exists"), 8)
         self.assertNotIn("created", output)
 
     def test_reset_passwords_changes_the_password(self):
@@ -366,11 +388,12 @@ class DemoAccountsTests(MasteryPilotTestCase):
             self.run_command("--password", self.STRONG)
 
         self.assertEqual(self.demo_users().count(), 1)
-        self.assertFalse(User.objects.filter(username="demo_admin").exists())
+        self.assertFalse(User.objects.filter(username="demo_district_admin").exists())
         self.assertFalse(StudentProfile.objects.filter(user__username="demo_student").exists())
+        self.assertFalse(School.objects.filter(name__startswith="Demo School").exists())
 
     def test_a_superuser_with_a_demo_name_stops_everything(self):
-        self.make_superuser("demo_admin")
+        self.make_superuser("demo_district_admin")
 
         with self.assertRaises(CommandError):
             self.run_command("--password", self.STRONG)
@@ -379,10 +402,10 @@ class DemoAccountsTests(MasteryPilotTestCase):
         self.assertFalse(User.objects.filter(username="demo_teacher").exists())
 
     def test_a_superuser_with_the_matching_profile_keeps_its_password(self):
-        # The role check alone would pass here (demo_admin is an admin), so
+        # The role check alone would pass here (demo_district_admin is an admin), so
         # only the superuser check stops --reset-passwords from changing the
         # owner's password.
-        owner = self.make_superuser("demo_admin")
+        owner = self.make_superuser("demo_district_admin")
         AdminProfile.objects.create(user=owner, display_name="Owner")
         old_hash = User.objects.get(pk=owner.pk).password
 
@@ -420,7 +443,50 @@ class DemoAccountsTests(MasteryPilotTestCase):
             output = self.run_command()
 
         self.assertNotIn(self.STRONG, output)
-        self.assertTrue(User.objects.get(username="demo_admin").check_password(self.STRONG))
+        self.assertTrue(User.objects.get(username="demo_district_admin").check_password(self.STRONG))
+
+    def test_each_role_sees_the_students_it_should(self):
+        from ..utils import visible_students
+
+        self.run_command("--password", self.STRONG)
+
+        def seen(username):
+            user = User.objects.get(username=username)
+            return {p.user.username for p in visible_students(user)}
+
+        # The school admin sees Demo School's students, not the other school's.
+        self.assertEqual(
+            seen("demo_school_admin"), {"demo_student", "demo_student2", "demo_student3"},
+        )
+        self.assertEqual(
+            seen("demo_district_admin"),
+            {"demo_student", "demo_student2", "demo_student3", "demo_student4"},
+        )
+        self.assertEqual(seen("demo_teacher"), {"demo_student", "demo_student2"})
+        self.assertEqual(seen("demo_teacher2"), {"demo_student4"})
+
+    def test_each_demo_teacher_works_at_their_own_school_only(self):
+        self.run_command("--password", self.STRONG)
+        self.run_command("--password", self.STRONG)  # idempotent
+
+        def schools(username):
+            profile = TeacherProfile.objects.get(user__username=username)
+            return list(profile.schools.values_list("name", flat=True))
+
+        self.assertEqual(schools("demo_teacher"), ["Demo School"])
+        self.assertEqual(schools("demo_teacher2"), ["Demo School 2"])
+
+    def test_an_old_demo_admin_account_is_left_alone(self):
+        old = self.make_teacher("demo_admin")  # any role: it is not part of the set
+        old_hash = User.objects.get(pk=old.pk).password
+
+        output = self.run_command("--password", self.STRONG, "--reset-passwords")
+
+        self.assertNotIn("demo_admin", output.replace("demo_district_admin", ""))
+        self.assertEqual(User.objects.get(pk=old.pk).password, old_hash)
+        self.assertTrue(TeacherProfile.objects.filter(user=old).exists())
+        self.assertFalse(AdminProfile.objects.filter(user=old).exists())
+        self.assertEqual(self.demo_users().count(), 9)  # the eight plus the old one
 
     @staticmethod
     def env_without_demo_password():

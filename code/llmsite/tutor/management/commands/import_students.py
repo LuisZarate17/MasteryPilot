@@ -80,6 +80,10 @@ class Command(BaseCommand):
                 f"teacher {teacher_name!r} has no section of "
                 f"{course_name!r} at {school_name!r}"
             )
+        if not section.teacher.schools.filter(pk=school.pk).exists():
+            return None, None, (
+                f"teacher {teacher_name!r} does not work at {school_name!r}"
+            )
         return school, section, None
 
     @transaction.atomic

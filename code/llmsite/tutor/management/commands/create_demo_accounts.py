@@ -23,24 +23,40 @@ from tutor.models import (
 
 User = get_user_model()
 
-TEACHER_USERNAME = "demo_teacher"
 SCHOOL_NAME = "Demo School"
-COURSE_NAMES = ["Algebra 1", "Biology"]
-# The demo teacher teaches this course; Biology has no teacher.
-TAUGHT_COURSE = "Algebra 1"
+SCHOOL_2_NAME = "Demo School 2"
+# Each school and its courses.
+SCHOOL_COURSES = {
+    SCHOOL_NAME: ["Algebra 1", "Biology"],
+    SCHOOL_2_NAME: ["Geometry"],
+}
+# Each demo teacher and the one course they teach (Biology has no teacher).
+TEACHES = {
+    "demo_teacher": (SCHOOL_NAME, "Algebra 1"),
+    "demo_teacher2": (SCHOOL_2_NAME, "Geometry"),
+}
 
-# username, role, display name, first name, last name, grade, enrolled.
-# Every student is in the demo school. demo_student3 is not enrolled in the
-# demo teacher's section, to test that teachers cannot see students outside
-# their sections (the school admin still can).
+# username, role, display name, first name, last name, grade, enrolled, school.
+# `school` is where a school admin or student belongs; the others have none.
+# An enrolled student is in the section of their school's demo teacher.
+# demo_student3 is not enrolled in the demo teacher's section, to test that
+# teachers cannot see students outside their sections (the school admin still
+# can). demo_student4 is in the second school, which only the district admin
+# sees alongside the first.
 DEMO_ACCOUNTS = [
-    ("demo_admin", "admin", "Demo Admin", "Demo", "Admin", "", False),
+    ("demo_district_admin", "admin", "Demo District Admin", "Demo", "District Admin",
+     "", False, None),
     ("demo_school_admin", "school_admin", "Demo School Admin", "Demo", "School Admin",
-     "", False),
-    (TEACHER_USERNAME, "teacher", "Demo Teacher", "Demo", "Teacher", "", False),
-    ("demo_student", "student", "Demo Student", "Demo", "Student", "9", True),
-    ("demo_student2", "student", "Demo Student Two", "Demo", "Student Two", "10", True),
-    ("demo_student3", "student", "Demo Student Three", "Demo", "Student Three", "", False),
+     "", False, SCHOOL_NAME),
+    ("demo_teacher", "teacher", "Demo Teacher", "Demo", "Teacher", "", False, None),
+    ("demo_teacher2", "teacher", "Demo Teacher Two", "Demo", "Teacher Two", "", False, None),
+    ("demo_student", "student", "Demo Student", "Demo", "Student", "9", True, SCHOOL_NAME),
+    ("demo_student2", "student", "Demo Student Two", "Demo", "Student Two", "10", True,
+     SCHOOL_NAME),
+    ("demo_student3", "student", "Demo Student Three", "Demo", "Student Three", "", False,
+     SCHOOL_NAME),
+    ("demo_student4", "student", "Demo Student Four", "Demo", "Student Four", "11", True,
+     SCHOOL_2_NAME),
 ]
 
 PROFILE_MODELS = {
@@ -61,8 +77,8 @@ def _role_of(user):
 
 class Command(BaseCommand):
     help = (
-        "Create a demo school with admin, school admin, teacher and student accounts "
-        "(local testing only; needs DEBUG)"
+        "Create two demo schools with district admin, school admin, teacher and "
+        "student accounts (local testing only; needs DEBUG)"
     )
 
     def add_arguments(self, parser):
@@ -103,7 +119,7 @@ class Command(BaseCommand):
         rows = []
         with transaction.atomic():
             # Check every username before changing anything, so a conflict on
-            # the last account does not leave the first four half-made.
+            # the last account does not leave the first ones half-made.
             for username, role, *_rest in DEMO_ACCOUNTS:
                 existing = User.objects.filter(username=username).first()
                 if existing is None:
@@ -119,14 +135,18 @@ class Command(BaseCommand):
                         f"{role}. Nothing was changed."
                     )
 
-            school, _ = School.objects.get_or_create(name=SCHOOL_NAME)
-            courses = {
-                name: Course.objects.get_or_create(school=school, name=name)[0]
-                for name in COURSE_NAMES
-            }
+            schools = {}
+            courses = {}
+            for school_name, course_names in SCHOOL_COURSES.items():
+                schools[school_name] = School.objects.get_or_create(name=school_name)[0]
+                for name in course_names:
+                    courses[school_name, name] = Course.objects.get_or_create(
+                        school=schools[school_name], name=name
+                    )[0]
 
-            section = None
-            for username, role, display, first, last, grade, enrolled in DEMO_ACCOUNTS:
+            sections = {}  # school name -> its demo teacher's section
+            for username, role, display, first, last, grade, enrolled, school_name in DEMO_ACCOUNTS:
+                school = schools.get(school_name)
                 user = User.objects.filter(username=username).first()
                 if user is not None:
                     status = "exists"
@@ -160,14 +180,18 @@ class Command(BaseCommand):
                         )
 
                 if role == "teacher":
-                    section, _ = Section.objects.get_or_create(
-                        course=courses[TAUGHT_COURSE],
-                        teacher=TeacherProfile.objects.get(user=user),
+                    taught_school, taught_course = TEACHES[username]
+                    teacher_profile = TeacherProfile.objects.get(user=user)
+                    teacher_profile.schools.add(schools[taught_school])
+                    sections[taught_school], _ = Section.objects.get_or_create(
+                        course=courses[taught_school, taught_course],
+                        teacher=teacher_profile,
                     )
 
                 teacher_name = "-"
                 if role == "student":
                     profile = StudentProfile.objects.get(user=user)
+                    section = sections.get(school_name)
                     if enrolled and section is not None:
                         Enrollment.objects.get_or_create(
                             student=profile, course=section.course, defaults={"section": section}

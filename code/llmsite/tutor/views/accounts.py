@@ -15,8 +15,8 @@ import os
 
 from ..forms import SignupForm
 from ..models import (
-    AdminProfile, Enrollment, Quiz, School, Section, StudentProfile, StudentProgress,
-    TeacherProfile,
+    AdminProfile, Enrollment, Quiz, School, SchoolAdminProfile, Section, StudentProfile,
+    StudentProgress, TeacherProfile,
 )
 from ..utils import (
     is_admin, is_school_admin, is_teacher_or_admin, school_admin_school, visible_students,
@@ -91,7 +91,7 @@ def signup(request):
 @login_required
 @user_passes_test(is_teacher_or_admin)
 def dashboard_page(request):
-    teachers = TeacherProfile.objects.select_related("user").all()
+    teachers = TeacherProfile.objects.select_related("user").prefetch_related("schools")
     admins = AdminProfile.objects.select_related("user").all()
     is_admin_flag = is_admin(request.user)
     try:
@@ -166,11 +166,14 @@ def dashboard_page(request):
         "is_admin": is_admin_flag,
         "is_teacher": is_teacher_flag,
         "is_school_admin": is_school_admin(request.user),
+        # For the "Manage <school>" link.
+        "managed_school": school_admin_school(request.user),
     }
 
     if is_admin_flag:
         # For the account modals' school selects and section checkboxes.
         context["schools"] = School.objects.all()
+        context["school_admins"] = SchoolAdminProfile.objects.select_related("user", "school")
         context["sections"] = list(
             Section.objects.select_related("course__school", "teacher__user")
             .order_by("course__school__name", "course__name")

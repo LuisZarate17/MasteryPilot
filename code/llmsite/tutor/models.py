@@ -72,6 +72,9 @@ class QuizAnswer(models.Model):
 class TeacherProfile(models.Model):
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     display_name = models.CharField(max_length=200, blank=True)
+    # The schools this teacher works at. Only the district admin sets it, and a
+    # teacher can only be given a section in a school they work at.
+    schools = models.ManyToManyField("School", blank=True, related_name="teachers")
     
     def __str__(self):
         return self.display_name or self.user.get_full_name() or self.user.username
@@ -139,6 +142,14 @@ class Section(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["course", "teacher"], name="one_section_per_teacher_per_course"),
         ]
+
+    def clean(self):
+        super().clean()
+        # The teacher works at the school the course belongs to. Only checked
+        # here (forms, the Django admin), not on every save().
+        if self.course_id and self.teacher_id:
+            if not self.teacher.schools.filter(pk=self.course.school_id).exists():
+                raise ValidationError("The teacher must work at the course's school.")
 
     def __str__(self):
         return f"{self.course.name} — {self.teacher}"
