@@ -362,6 +362,9 @@ class ChatTests(MasteryPilotTestCase):
     def test_a_repeated_reply_is_regenerated_once(self):
         """The tutor's commonest measured failure is re-sending its last turn."""
         DBChat.objects.create(
+            session=self.session, role="user", message="Can you help with 7 + 2 * 3?",
+        )
+        DBChat.objects.create(
             session=self.session, role="assistant",
             message="What is the next step in solving 7 + 2 * 3?",
         )
@@ -394,6 +397,9 @@ class ChatTests(MasteryPilotTestCase):
     def test_the_nudge_never_reaches_the_database(self):
         """It is a note to the model, not something the student typed."""
         DBChat.objects.create(
+            session=self.session, role="user", message="Help me with this.",
+        )
+        DBChat.objects.create(
             session=self.session, role="assistant", message="Same reply.",
         )
 
@@ -424,6 +430,9 @@ class ChatTests(MasteryPilotTestCase):
         which steers the model away from the JSON the quiz retry wants.
         """
         DBChat.objects.create(
+            session=self.session, role="user", message="Help me with this.",
+        )
+        DBChat.objects.create(
             session=self.session, role="assistant", message="Same reply.",
         )
 
@@ -436,6 +445,9 @@ class ChatTests(MasteryPilotTestCase):
             self.assertNotIn("Note to the assistant", sent)
 
     def test_a_normal_reply_is_not_regenerated(self):
+        DBChat.objects.create(
+            session=self.session, role="user", message="Solve 3x + 7 = 22.",
+        )
         DBChat.objects.create(
             session=self.session, role="assistant", message="Subtract 7 from both sides.",
         )
@@ -887,6 +899,7 @@ class QuizResultHandoffTests(MasteryPilotTestCase):
             "q1": self.mc_question("What is 2 + 2?", ["4", "5", "6", "7"], "0"),
             "q2": self.mc_question("What is 3 + 4?", ["5", "6", "7", "8"], "2"),
         }
+        self.make_chat(self.session, "user", "Can you quiz me?")
         self.make_chat(self.session, "assistant", _quiz_text(test))
         return self.make_quiz(self.session, test, status=status)
 
@@ -1129,3 +1142,46 @@ class FailedReplyTests(MasteryPilotTestCase):
         self.assertIn("if (data.error) restoreMessage();", source)
         self.assertIn("if (!chatInput.value) chatInput.value = text;", source)
         self.assertIn("return div;", source)
+
+    def assert_an_empty_reply_is_an_error(self, reply):
+        adapter = FakeAdapter(reply=reply)
+        with LoadedModel(adapter):
+            response = self.send()
+
+        data = response.json()
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(data["error"])
+        self.assertEqual(data["model_text"], "The tutor gave an empty reply. Please try again.")
+        self.assertEqual(self.new_rows(), [])
+
+    def test_an_empty_reply_saves_no_rows_and_carries_the_error(self):
+        self.assert_an_empty_reply_is_an_error("")
+
+    def test_a_whitespace_only_reply_is_treated_as_empty(self):
+        self.assert_an_empty_reply_is_an_error("   ")
+
+    def test_a_send_after_an_empty_reply_saves_one_exchange(self):
+        with LoadedModel(FakeAdapter(reply="")):
+            self.send()
+
+        adapter = FakeAdapter(reply="A fraction is a part of a whole.")
+        with LoadedModel(adapter):
+            response = self.send()
+
+        self.assertNotIn("error", response.json())
+        self.assertEqual(
+            self.new_rows(),
+            [
+                ("user", "How do fractions work?"),
+                ("assistant", "A fraction is a part of a whole."),
+            ],
+        )
+
+    def test_an_empty_reply_does_not_auto_title_the_session(self):
+        adapter = FakeAdapter(reply="")
+        with LoadedModel(adapter):
+            self.send()
+
+        self.assertEqual(adapter.derive_title_calls, [])
+        self.session.refresh_from_db()
+        self.assertEqual(self.session.title, "New session")

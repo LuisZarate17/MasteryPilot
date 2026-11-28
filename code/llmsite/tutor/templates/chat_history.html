@@ -186,6 +186,12 @@ function looksLikeQuizObject(candidate) {
 
 function tryParseJSON(text) {
   if (!text || typeof text !== "string") return null;
+  // Well-formed JSON, which is what the server sends, parses as it is. The
+  // rewrites below are for sloppy model output and would corrupt a valid
+  // payload (an apostrophe inside a string, for one).
+  try {
+    return JSON.parse(text);
+  } catch (e) {}
   let jsonText = text.trim();
   jsonText = jsonText.replace(/[\n\r\t]/g, " ");
   jsonText = jsonText.replace(/'([a-zA-Z0-9_]+)'\s*:/g, "\"$1\":");
