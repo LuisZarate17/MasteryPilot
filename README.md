@@ -3,10 +3,10 @@
 **A self-hosted AI tutor for school districts.** Students work through their own
 curriculum one step at a time; teachers watch progress and read transcripts.
 Every model runs on the district's own hardware, so student conversations never
-leave the building.
+leave the building. The model files themselves are downloaded from Hugging Face
+on first use; no student data is sent there.
 
 [![tests](https://github.com/LuisZarate17/MasteryPilot/actions/workflows/tests.yml/badge.svg)](https://github.com/LuisZarate17/MasteryPilot/actions/workflows/tests.yml)
-![tests: 508](https://img.shields.io/badge/tests-508-brightgreen)
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
 ![Django](https://img.shields.io/badge/Django-5.2-092E20?logo=django&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
@@ -19,7 +19,7 @@ leave the building.
 
 ### Quizzes are generated, graded, and shown back with the correct answer
 
-![A graded three-question quiz showing correct answers, the student's answers, and per-question results](docs/images/graded-quiz.png)
+![A graded quiz showing correct answers, the student's answers, and per-question results](docs/images/graded-quiz.png)
 
 ### Teachers see their own roster, transcripts and intervention flags
 
@@ -38,12 +38,13 @@ leave the building.
 - **Grounded in the district's own curriculum.** Teachers upload TXT, Markdown,
   JSON, PDF or DOCX; retrieval pulls the relevant passage and the tutor names the
   file it used.
-- **Quizzes end to end.** Generated on request, three questions, options shuffled
+- **Quizzes end to end.** Generated on request, three to five questions, options shuffled
   server-side, graded, and stored so a teacher can review them.
 - **Role-based dashboards** for students, teachers and admins, with per-student
   progress and an intervention flag when a quiz average falls below threshold.
 - **Local inference.** Qwen3, Mistral or LLaMA, 4-bit, on your own GPU. No API
-  key, no third party, no per-token cost.
+  key, no third-party service receives student data, no per-token cost. The
+  model weights and the embedding model come from Hugging Face on first use.
 
 ## Architecture
 
@@ -102,16 +103,18 @@ putting it in front of students — the guardrails in particular do not hold.
 
 ## Tested
 
-508 tests in under a second, **no GPU and no model download required** — the
-suite mocks the adapter and runs on the 3-package core install.
+804 tests in a few seconds, **no GPU and no model download required** — the
+suite mocks the adapter and runs on the core install (`requirements.txt`).
 
 ```
 cd code/llmsite && python manage.py test
 ```
 
-489 of them run there. The other 19 need real embeddings and a real FAISS index,
+785 of them run there. The other 19 need real embeddings and a real FAISS index,
 so they skip with a message saying so and are covered by the separate
-`rag-verify` workflow, which installs the full stack on demand.
+`rag-verify` workflow, which installs the full stack on demand. It also runs
+weekly (Mondays 06:00 UTC) and fails if the hit rate or MRR drops below 0.90,
+or if rejection accuracy drops below 1.0.
 
 [CI](.github/workflows/tests.yml) runs that on every push against
 `requirements.txt` alone, which is what keeps the install contract honest: any
@@ -230,12 +233,18 @@ the first kernel launch on any Blackwell card (RTX 50-series) with `no kernel
 image available for device`. cu128 covers `sm_50` upward, so it is also correct
 for older cards.
 
-The model itself is downloaded from Hugging Face on the first chat message —
-about 8 GB for the default Qwen3-4B — so the first response after a fresh
-install takes a while. On an RTX 5070 Ti it then occupies roughly 4.1 GB of
-VRAM and answers in about 1.3 seconds per message — roughly double that on the
-turns where the server regenerates a reply, which it does at most once, when a
-quiz request comes back unparseable or the tutor repeats itself.
+The model itself is downloaded from Hugging Face the first time a student
+starts a session or sends a message — about 8 GB for the default Qwen3-4B — so
+the first response after a fresh install takes a while. The embedding model
+(`all-MiniLM-L6-v2`) is also fetched from Hugging Face on first use. The
+Hugging Face libraries contact the hub on every load unless `HF_HUB_OFFLINE=1`
+is set; once the downloads have finished, see `.env.example` for that setting
+and `HF_HUB_DISABLE_TELEMETRY`. On an RTX 5070 Ti the model then occupies
+roughly 4.1 GB of VRAM and answers in about 1.3 seconds per message — roughly
+double that on the turns where the server regenerates a reply, which it does at
+most once per reply, when a reply repeats the previous one or a quiz request
+comes back unparseable or repeats an earlier quiz. The first message of a
+session also runs one short extra generation to title the session.
 
 ### Model add-ons
 
@@ -369,8 +378,10 @@ what was fixed.
   correctly, but `mistralai/Mistral-7B-Instruct-v0.3` and
   `meta-llama/Llama-3.2-1B-Instruct` are licence-gated and have never been run —
   ungated mirrors of the same weights were used instead.
-- **Session titles are model-generated and unsanitised**, so a title produced by
-  injection text appears verbatim in the teacher's session list.
+- **Session titles are model-written text**, and students can rename them. They
+  are trimmed of quotes and cut to 40 characters, and every page shows them as
+  plain text, never as HTML. A title produced by injection text can still appear
+  in the teacher's session list.
 - Responses are not streamed, so the student waits for the whole reply. About
   1.3 seconds per message on the reference GPU, or about double that on the
   turns where the server regenerates a reply.

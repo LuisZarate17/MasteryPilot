@@ -47,6 +47,7 @@ Dependencies are split across two files, because the two halves differ by three 
 - Django
 - Gunicorn
 - python-dotenv
+- whitenoise
 
 `requirements-llm.txt` — the local inference and RAG stack, roughly 3–5 GB. Every package here is imported lazily, the first time a chat starts, so the site installs and runs without it; only tutor responses fail.
 
@@ -54,13 +55,15 @@ Dependencies are split across two files, because the two halves differ by three 
 - PyPDF2
 - faiss-cpu
 - sentence-transformers
+- python-docx
 - torch
 - transformers
 - accelerate
 - bitsandbytes
-- google-generativeai
+- protobuf
+- sentencepiece
 
-Both files are exact-pinned. `requirements-llm.txt` documents a CUDA 11.8 install path for NVIDIA hosts; the default resolves CPU-only wheels. Deployments that will not use a local model can skip the second file entirely.
+Both files are exact-pinned. `requirements-llm.txt` documents installing torch from PyTorch's `cu128` index first on NVIDIA hosts (not `cu118`, which fails on RTX 50-series cards); the default resolves CPU-only wheels. Deployments that will not use a local model can skip the second file entirely.
 
 ## Configuration
 
@@ -97,7 +100,7 @@ Depending on model strategy, operators may also need:
 
 Django loads a `.env` file from the repository root at startup (`load_dotenv` in `settings.py`). That is the only configuration file it reads.
 
-`setup.sh` writes that same file (mode 600) on first run, containing `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_SECURE_COOKIES`, `ADMIN_USER`, `ADMIN_EMAIL`, and `ADMIN_PASS`. It generates the secret key and prompts for the admin password. If `.env` already exists the script leaves it untouched, so re-running setup never clobbers a configured deployment.
+`setup.sh` writes that same file (mode 600) on first run, containing `DJANGO_SECRET_KEY`, `DJANGO_DEBUG` (`0`), `DJANGO_ALLOWED_HOSTS`, `DJANGO_SECURE_COOKIES` (`0`), and `ADMIN_PASS`. `ADMIN_USER` and `ADMIN_EMAIL` are written only as commented-out lines, because the account migration refuses to run if either is set without `ADMIN_PASS`; the username defaults to `admin`. The script generates the secret key and, when run from a terminal, prompts for the admin password (blank skips it, and then no admin account is created). If `.env` already exists the script leaves it untouched, so re-running setup never clobbers a configured deployment.
 
 Because Django reads the file itself, no environment exporting is required: any later `manage.py` command picks up the same configuration, whether or not it was launched by the script.
 
@@ -195,7 +198,7 @@ It does not install `requirements-llm.txt`; it prints the command instead.
 ### Curriculum operations fail
 
 - Confirm the process has write permission to `CURRICULUM_ROOT`.
-- Validate uploaded files are TXT or PDF and within configured size limits.
+- Validate uploaded files are one of TXT, MD, JSON, PDF or DOCX and within configured size limits.
 
 ## Operational Ownership Questions for Handoff
 

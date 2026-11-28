@@ -11,8 +11,10 @@ files.
 """
 
 import os
+import re
 import shutil
 import tempfile
+from pathlib import Path
 from unittest import mock
 
 from django.contrib.messages import get_messages
@@ -114,6 +116,17 @@ class CurriculumInvalidationTests(MasteryPilotTestCase):
         uploadable = {f".{ext}" for ext in ALLOWED_UPLOAD_TYPES}
 
         self.assertTrue(uploadable <= set(rag.EXTRACTORS), uploadable - set(rag.EXTRACTORS))
+
+    def test_the_file_picker_offers_exactly_the_uploadable_extensions(self):
+        """The dialog hides any file the `accept` list leaves out, so it must match."""
+        from tutor.views.curriculum import ALLOWED_UPLOAD_TYPES
+
+        template = Path(__file__).resolve().parent.parent / "templates" / "dashboard_admin_mentor.html"
+        accept = re.search(r'type="file"[^>]*?accept="([^"]*)"', template.read_text(encoding="utf-8"), re.S)
+
+        self.assertIsNotNone(accept, "no file input with an accept attribute found")
+        offered = {item.strip() for item in accept.group(1).split(",")}
+        self.assertEqual(offered, {f".{ext}" for ext in ALLOWED_UPLOAD_TYPES})
 
     def test_browser_content_type_variants_are_accepted(self):
         """Firefox sends octet-stream for .md; Chrome sends text/markdown or nothing."""

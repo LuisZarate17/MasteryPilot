@@ -29,8 +29,8 @@ Created a caching model to store computed progress metrics:
 ### 2. **Progress Calculation Service** (`utils.py`)
 Built `calculate_student_progress(user)` function with:
 - **Hybrid completion calculation (Option C)**:
-  - 70% weight on quiz performance (based on graded_json correctness)
-  - 30% weight on session activity (capped at 10 sessions = 100%)
+  - 70% weight on quiz performance (each graded quiz's `earned_pts` / `possible_pts`, summed across quizzes)
+  - 30% weight on session activity (capped at 10 sessions = 100%; only sessions with at least one student message count)
 - **Quiz average**: Aggregates all graded quizzes, counts correct/total items
 - **Current module**: Uses most recent session title
 - **Activity streak**: Counts consecutive days with chat or quiz activity
@@ -73,10 +73,13 @@ Updated routes:
 - `/progress/` → `progress_detail` (full dashboard)
 - `/api/progress/summary/` → `progress_summary` (JSON API)
 
-### 6. **Progress Refresh Triggers** (`views/progress.py`)
-Added automatic refresh hooks:
+### 6. **Progress Refresh Triggers** (`views/chat.py`, `views/progress.py`)
+Added automatic refresh hooks. `calculate_student_progress()` is called from:
 - **New session creation**: Recalculates progress immediately
 - **Chat messages**: Refreshes every 5th message to reduce overhead
+- **Quiz grading**: Recalculates right after a quiz is graded
+- **Landing page**: Calculates once on a student's first visit, when no progress record exists yet
+- **Progress summary and detail views**: Recalculate on every request
 - **Message persistence**: Now saves user/assistant messages to DB
 - **Error handling**: Progress calc failures don't break core functionality
 
@@ -135,11 +138,13 @@ python manage.py refresh_all_progress --students-only
 
 ### Calculation Logic (Option C)
 ```python
-# Quiz component (70% weight)
-quiz_component = (quiz_average / 100) * 70
+# Quiz component (70% weight). quiz_average is already a 0-1 fraction
+# (earned_pts / possible_pts across graded quizzes)
+quiz_component = quiz_average * 70
 
-# Session component (30% weight, capped at 10 sessions)
-session_score = min(total_sessions / 10, 1.0)
+# Session component (30% weight, capped at 10 sessions). Only sessions with
+# at least one student message count, not total_sessions
+session_score = min(active_sessions / 10, 1.0)
 session_component = session_score * 30
 
 # Total
@@ -153,8 +158,8 @@ overall_completion = quiz_component + session_component
 4. Count consecutive days backward until gap > 1 day
 
 ### Performance Optimizations
-- Progress stored in DB (cached) - no heavy computation on each page load
-- Refreshes triggered only on meaningful events (session creation, every 5th message)
+- Progress stored in DB (cached) - the landing page reads the stored row, while the summary and detail views recompute it on each request
+- Refreshes triggered on meaningful events (session creation, every 5th message, quiz grading, the landing page's first visit) and on each progress summary or detail request
 - Queries use `select_related` and `prefetch_related` for efficiency
 - Indexes on `user_id` and `(user_id, updated_at)`
 

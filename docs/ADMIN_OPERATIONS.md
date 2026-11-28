@@ -51,9 +51,11 @@ Admins can create:
 
 Required fields:
 
+- Role
 - Username
-- Email
 - Password
+
+Email is optional.
 
 Additional student fields:
 
@@ -106,6 +108,7 @@ Uploaded files are stored in the Django `CURRICULUM_ROOT` directory on the appli
 
 - Teachers and admins can upload files.
 - Teachers and admins can view files.
+- A teacher cannot overwrite a file that already exists; the upload is refused with an "already exists" message. Only admins can replace a file.
 - Only admins can delete files.
 
 ## Student Monitoring
@@ -212,6 +215,8 @@ python manage.py refresh_all_progress --user-id <id>
 
 ## Administrative Limitations
 
+- A chat message is capped at 4,000 characters, and a student can create at most 10 sessions a minute.
+- There is no login throttling or account lockout.
 - No bulk account UI is present in the dashboard.
 - Curriculum library does not currently track upload timestamps in the UI.
 - Export is per-student, not bulk by class or date range.

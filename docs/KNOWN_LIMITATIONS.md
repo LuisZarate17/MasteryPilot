@@ -15,6 +15,8 @@ This project is functional as a prototype, but several current implementation ch
 - `ALLOWED_HOSTS` defaults to `localhost,127.0.0.1`. Operators must set `DJANGO_ALLOWED_HOSTS` before any other machine can reach the site, and a wrong value fails as a refused request rather than an obvious error.
 - Password reset email uses Django's console email backend by default, so reset links are printed to the server log instead of being delivered.
 - The transport-hardening switches exist and are documented (`DJANGO_SECURE_COOKIES`, `DJANGO_SECURE_SSL_REDIRECT`, `DJANGO_TRUST_PROXY_SSL_HEADER`), but no TLS terminator or reverse proxy ships with the project. Serving HTTPS is left to the deployer.
+- There is no login throttling or account lockout, so repeated wrong passwords are not slowed down. Put a rate limit in front of the site if it is reachable beyond a trusted network.
+- A chat message is capped at 4,000 characters (`MAX_MESSAGE_CHARS` in `chat.py`), and a student can create at most 10 sessions a minute (`MAX_NEW_SESSIONS_PER_MINUTE`); past that, the request is refused with a 429.
 
 ## Model and AI Runtime Limits
 
@@ -40,14 +42,14 @@ through the running site with zero 4xx, zero 5xx and no tracebacks.
 - **Answer keys are sometimes wrong — 2 of 18 mechanically checkable questions.** One keyed "15% of 200" as 25 while listing 30 among the options; another keyed `2x + 4 = 10` as 4. A student who answers correctly is marked incorrect. This is the model's arithmetic and nothing in the pipeline detects it, so generated quizzes need a teacher's eye before they count for anything. The figure covers only questions a script can evaluate; the true rate across all question types is unmeasured.
 - **Quiz mode now triggers reliably** — 16 of 16 requests produce valid JSON, up from 13 of 16. It previously fired only on the literal word "quiz", so "test me on…" produced prose. The prompt now lists the equivalent phrasings and states that the step-by-step and sentence-count rules do not apply in quiz mode, which is what those failed replies were obeying.
 - **A quiz that fails to parse is retried once** rather than failing silently. Previously no `Quiz` row was written, the client rendered it as an ordinary chat message, and the student was left with a question they could not submit, with nothing logged.
-- **Quizzes now carry three questions** rather than one. The schema example in the prompt showed a single `q1` and the model copied it faithfully every time.
+- **Quizzes now carry three to five questions** rather than one. The schema example in the prompt showed a single `q1` and the model copied it faithfully every time; the prompt now asks for 3 to 5. The server does not enforce the count: `_is_usable_quiz` only requires a non-empty `test` whose questions are well formed.
 - **Answer position is randomised server-side.** The correct answer previously sat first in 9 of 13 quizzes, so always picking the first option scored about 70%; on Qwen3-8B it was 11 of 12. Asking the model to vary it is a request it can ignore, so `_maybe_persist_quiz` shuffles the options and remaps `correct`. The stored quiz then becomes the canonical text the student is shown and graded against.
-- Grading itself is correct. The 0-based `correct` field the model emits, the 1-based radio values the form submits, and the `(user - 1) == correct` comparison in `api_grade_quiz` agree against real output, for both right and wrong answers.
+- Answers are matched to questions by question id: `chat.html` posts a dictionary keyed by id, and `api_grade_quiz` still accepts the older positional string. A skipped question therefore no longer shifts later answers onto the wrong question. Grading itself is correct. The 0-based `correct` field the model emits, the 1-based radio values the form submits, and the `(user - 1) == correct` comparison in `api_grade_quiz` agree against real output, for both right and wrong answers.
 
 ## Export Limits
 
 - Chat exports carry the conversation only. `api_export_chats` filters `role=system` rows and the bootstrap turn, matching what `api_session_messages` shows on screen. Before this, every session contributed a copy of the full 2,608-character system prompt: a real 337-row export was 268 KB, of which about 62% was that repetition; it is now 56 KB.
-- Session titles are model-generated and are not sanitised before reaching staff-facing views. A session titled by prompt-injection text appears verbatim in the teacher's session list and as `current_module` on the progress dashboard.
+- Session titles are written by the model or renamed by the student. They are trimmed of quotes and cut to 40 characters, but their content is not otherwise filtered, so a title produced by prompt-injection text can still appear in the teacher's session list and as `current_module` on the progress dashboard. Every page shows titles as escaped text, never as HTML.
 
 ## Retrieval Limits
 
@@ -64,7 +66,7 @@ questions, and one of them was wrong because of it.
 - **Deleting curriculum genuinely evicts it.** Removing one document through the dashboard took the index from 26 chunks to 19, after which questions answerable only by that document returned nothing.
 - **An image-only PDF is ingested as almost nothing, and now says so.** A two-page scanned PDF yields 174 characters — page headers only — because there is no OCR step. It still uploads and still indexes as one useless chunk, but `load_files` now reports any file extracting to under 200 characters, distinguishing "nothing at all" from "suspiciously little". Reading that log line is the only signal; nothing surfaces it in the dashboard.
 - **The tutor cites its sources**, naming the file it drew on in a closing sentence. It previously used curriculum near-verbatim and never attributed it, because `RAG_INSTRUCTION` never asked.
-- Teachers can upload curriculum but not delete it; deletion is admin-only (`curriculum_delete` is gated on `is_admin`, and the dashboard hides the control accordingly).
+- Teachers can upload curriculum but not delete it, and cannot overwrite a file that already exists (the upload is refused with an "already exists" message). Deleting and replacing are admin-only (`curriculum_delete` is gated on `is_admin`, and the dashboard hides the control accordingly).
 - Chunk size is set from the embedding model's context window rather than from measurement. `rag_eval --chunk-size` exists to settle it against real numbers.
 - Index invalidation is per process. Deleting curriculum takes effect immediately for the worker that handled the request, and at the next chat-session start for the others. Under a single worker — the default — this is not observable.
 - A curriculum change rebuilds the whole index rather than removing individual entries. This is deliberate: incremental removal requires renumbering FAISS ids in step with a parallel metadata list, and a mismatch there misattributes passages silently. Rebuilding the 5,125-chunk textbook corpus takes 41 seconds; the upload or delete request that caused it waits for the rebuild, and starting a chat session is the fallback if that rebuild failed.
