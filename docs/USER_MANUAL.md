@@ -61,7 +61,7 @@ The tutor is designed for guided learning rather than a single final answer work
 
 When the tutor returns quiz content, the page displays a quiz card. Students can:
 
-- Answer multiple-choice or short-answer questions
+- Answer multiple-choice questions. The tutor is asked for multiple choice only; if a quiz does include a short-answer question, it is marked correct only on an exact match with the stored answer, ignoring upper and lower case
 - Submit the quiz
 - Review the quiz results modal
 
@@ -100,7 +100,7 @@ The Intervention section highlights students who may need extra support based on
 
 ### 4. Upload curriculum
 
-Teachers can upload TXT or PDF curriculum documents in the Curriculum section. These files become part of the curriculum library used by the system.
+Teachers can upload TXT, Markdown, JSON, PDF or DOCX curriculum documents in the Curriculum section. These files become part of the curriculum library used by the system.
 
 ### 5. Export student chat data
 
