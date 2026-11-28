@@ -96,6 +96,13 @@ jobs:
 
       # The measurement. Prints hit rate, MRR, rejection accuracy and score
       # separation, broken down by query kind.
+      #
+      # The floors make a quality drop turn the run red instead of only
+      # changing a number in the artifact. They sit just under the measured
+      # baseline at top_k 5 (hit rate 1.000, MRR 0.975, rejection 1.000 on 20
+      # answerable and 3 off-topic queries): hit rate allows two misses, and
+      # every off-topic query must still get no passages. A manual run with a
+      # smaller top_k can fall below them.
       - name: Score retrieval quality
         working-directory: code/llmsite
         env:
@@ -103,12 +110,17 @@ jobs:
         run: |
           python manage.py rag_eval \
             --verbosity 2 \
+            --fail-under-hit-rate 0.90 \
+            --fail-under-mrr 0.90 \
+            --fail-under-rejection 1.0 \
             --top-k "${{ inputs.top_k || '5' }}" \
             --save-baseline rag-metrics.json \
             --json rag-detail.json
 
+      # !cancelled(): rag_eval writes both files before it checks the floors, so
+      # a run that fails on quality still uploads the numbers that failed.
       - name: Upload the metrics
-        if: ${{ github.event_name == 'schedule' || inputs.save_baseline }}
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.save_baseline) }}
         uses: actions/upload-artifact@v4
         with:
           name: rag-metrics
