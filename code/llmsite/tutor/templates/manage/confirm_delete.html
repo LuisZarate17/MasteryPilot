@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+
+{% block title %}{{ heading }} · MasteryPilot{% endblock %}
+
+{% block content %}
+<section class="bg-white rounded-2xl border shadow-sm p-6 max-w-xl mx-auto">
+  <h2 class="text-lg font-semibold text-gray-900 mb-3">{{ heading }}</h2>
+  {% for line in details %}
+    <p class="text-sm text-gray-700 mb-2">{{ line }}</p>
+  {% endfor %}
+
+  <form method="post" class="mt-4 flex justify-end gap-2">
+    {% csrf_token %}
+    {% for name, value in fields.items %}
+      <input type="hidden" name="{{ name }}" value="{{ value }}">
+    {% endfor %}
+    <input type="hidden" name="confirm" value="1">
+    <a href="{{ cancel_url }}" class="rounded-lg border px-4 py-2 text-sm font-semibold hover:bg-gray-50">
+      {{ cancel_label }}
+    </a>
+    <button
+      type="submit"
+      class="rounded-lg bg-red-600 text-white px-4 py-2 text-sm font-semibold hover:bg-red-700">
+      Delete
+    </button>
+  </form>
+</section>
+{% endblock %}

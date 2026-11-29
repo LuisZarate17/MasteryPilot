@@ -185,8 +185,9 @@ create or import them. Set `DJANGO_ALLOW_SIGNUP=1` in `.env` to open `/signup/`.
 
 #### Test accounts
 
-For local testing, with `DJANGO_DEBUG=1`, create a demo admin, teacher and three
-students (one of them with no teacher):
+For local testing, with `DJANGO_DEBUG=1`, create two demo schools with a district
+admin (`demo_district_admin`), a school admin, two teachers and four students
+(one of them in no teacher's section):
 
 ```
 python manage.py create_demo_accounts
@@ -195,6 +196,9 @@ python manage.py create_demo_accounts
 It prints a random password once; set `DEMO_PASSWORD` in `.env` or pass
 `--password` to choose your own, and `--reset-passwords` to change the password
 on accounts that already exist. It refuses to run with debug off.
+
+Older local databases may still have a `demo_admin` account from before it was
+renamed to `demo_district_admin`; delete it by hand if you no longer need it.
 
 ### Server deploy (Linux)
 

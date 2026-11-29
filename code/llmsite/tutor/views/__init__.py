@@ -1,6 +1,6 @@
 """Views for the tutor app.
 
-Split across four modules by concern. Everything public is re-exported here,
+Split across five modules by concern. Everything public is re-exported here,
 so `from tutor import views` and `from .views import <name>` keep working and
 urls.py needs no knowledge of the layout.
 """
@@ -41,6 +41,10 @@ from .progress import (
     progress_detail,
     progress_summary,
 )
+from .school import (
+    manage_school,
+    manage_schools,
+)
 
 __all__ = [
     "ALLOWED_UPLOAD_TYPES",
@@ -66,6 +70,8 @@ __all__ = [
     "dashboard_page",
     "ensure_llm_initialized",
     "landing_page",
+    "manage_school",
+    "manage_schools",
     "progress_detail",
     "progress_summary",
     "signup",
