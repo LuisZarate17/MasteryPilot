@@ -24,7 +24,7 @@ from django.utils import timezone
 import rag
 
 from ..models import (
-    AdminProfile, Chat as DBChat, Enrollment, School, SchoolAdminProfile, Section, Session,
+    AdminProfile, Chat as DBChat, CurriculumFile, Enrollment, School, SchoolAdminProfile, Section, Session,
     StudentProfile, TeacherProfile,
 )
 from ..views.chat import MAX_MESSAGE_CHARS, MAX_NEW_SESSIONS_PER_MINUTE
@@ -116,6 +116,7 @@ class UploadStillWorksTests(MasteryPilotTestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="limits-curriculum-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.course = self.make_course(self.make_school("Limits School"), "Limits Course")
 
         rag.default_index.invalidate = lambda: None
         self.addCleanup(rag.default_index.__dict__.pop, "invalidate", None)
@@ -135,11 +136,16 @@ class UploadStillWorksTests(MasteryPilotTestCase):
         # is the path a browser takes.
         with override_settings(CURRICULUM_ROOT=self.tmp):
             response = self.client.post(
-                reverse("upload_curriculum"), {"title": "Big", "file": upload}
+                reverse("course_library", args=[self.course.id]),
+                {"action": "upload", "file": upload},
             )
 
         self.assertEqual(response.status_code, 302)
-        saved = os.path.join(self.tmp, "big.txt")
+        stored = CurriculumFile.objects.get(name="big.txt")
+        self.assertEqual(stored.size, len(content))
+        saved = os.path.join(
+            self.tmp, str(self.course.school_id), str(self.course.id), "baseline", "big.txt",
+        )
         self.assertTrue(os.path.exists(saved))
         self.assertEqual(os.path.getsize(saved), len(content))
 

@@ -66,7 +66,7 @@ questions, and one of them was wrong because of it.
 - **Deleting curriculum genuinely evicts it.** Removing one document through the dashboard took the index from 26 chunks to 19, after which questions answerable only by that document returned nothing.
 - **An image-only PDF is ingested as almost nothing, and now says so.** A two-page scanned PDF yields 174 characters — page headers only — because there is no OCR step. It still uploads and still indexes as one useless chunk, but `load_files` now reports any file extracting to under 200 characters, distinguishing "nothing at all" from "suspiciously little". Reading that log line is the only signal; nothing surfaces it in the dashboard.
 - **The tutor cites its sources**, naming the file it drew on in a closing sentence. It previously used curriculum near-verbatim and never attributed it, because `RAG_INSTRUCTION` never asked.
-- Teachers can upload curriculum but not delete it, and cannot overwrite a file that already exists (the upload is refused with an "already exists" message). Deleting and replacing are admin-only (`curriculum_delete` is gated on `is_admin`, and the dashboard hides the control accordingly).
+- Curriculum is held in a baseline library per course and a library per section. Search still covers every library: switching a baseline file off for a section is recorded but does not yet change what the tutor can retrieve.
 - Chunk size is set from the embedding model's context window rather than from measurement. `rag_eval --chunk-size` exists to settle it against real numbers.
 - Index invalidation is per process. Deleting curriculum takes effect immediately for the worker that handled the request, and at the next chat-session start for the others. Under a single worker — the default — this is not observable.
 - A curriculum change rebuilds the whole index rather than removing individual entries. This is deliberate: incremental removal requires renumbering FAISS ids in step with a parallel metadata list, and a mismatch there misattributes passages silently. Rebuilding the 5,125-chunk textbook corpus takes 41 seconds; the upload or delete request that caused it waits for the rebuild, and starting a chat session is the fallback if that rebuild failed.
@@ -77,7 +77,6 @@ questions, and one of them was wrong because of it.
 - Progress indicators are derived metrics and should not be treated as formal academic records.
 - Intervention status is based on simple quiz thresholds rather than a broader student-support model.
 - Curriculum upload supports TXT, Markdown, JSON, PDF and DOCX.
-- The curriculum library UI does not show upload timestamps.
 
 ## Administrative Limits
 

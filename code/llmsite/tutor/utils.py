@@ -1,5 +1,5 @@
 from .models import (
-    TeacherProfile, AdminProfile, SchoolAdminProfile, StudentProfile,
+    TeacherProfile, AdminProfile, SchoolAdminProfile, Section, StudentProfile,
     StudentProgress, Session, Chat, Quiz, QuizAnswer,
 )
 from django.db.models import Count, Q, Max
@@ -67,6 +67,51 @@ def visible_students(user):
 def can_view_student(user, student_profile):
     """Whether *user* may see *student_profile*; the same rule as visible_students."""
     return visible_students(user).filter(pk=student_profile.pk).exists()
+
+# Curriculum libraries
+#
+# A course has a baseline library, shared by all its sections, and each section
+# has its own. The district admin runs every baseline and may manage any
+# section's files, but does not choose which baseline files a section uses:
+# that is for the school admin and the section's own teacher.
+
+def can_manage_baseline(user, course):
+    """Whether *user* may upload to and delete from *course*'s baseline."""
+    return is_admin(user) or school_admin_school(user) == course.school
+
+
+def can_toggle_exclusions(user, section):
+    """Whether *user* may switch baseline files on and off for *section*."""
+    if not user.is_authenticated:
+        return False
+    return (
+        school_admin_school(user) == section.course.school
+        or section.teacher.user_id == user.id
+    )
+
+
+def can_manage_section_files(user, section):
+    """Whether *user* may upload to and delete from *section*'s own library."""
+    return (
+        is_admin(user)
+        or school_admin_school(user) == section.course.school
+        or (user.is_authenticated and section.teacher.user_id == user.id)
+    )
+
+
+def can_open_section_library(user, section):
+    return can_manage_section_files(user, section) or can_toggle_exclusions(user, section)
+
+
+def can_view_file(user, curriculum_file):
+    """Whether *user* may read the bytes of *curriculum_file*."""
+    if curriculum_file.is_baseline:
+        course = curriculum_file.course
+        return can_manage_baseline(user, course) or (
+            user.is_authenticated
+            and Section.objects.filter(course=course, teacher__user=user).exists()
+        )
+    return can_open_section_library(user, curriculum_file.section)
 
 # Quiz Grading
 

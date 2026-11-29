@@ -7,23 +7,26 @@ are easy to get wrong and are pinned deliberately:
   on is_superuser.
 * Decorator order differs by module. chat.py puts @require_http_methods
   outermost, so an anonymous GET to a POST-only endpoint is 405 before it is
-  ever a redirect. curriculum.py and accounts.py put @login_required outermost
-  and redirect first. Both are defensible; neither is documented anywhere else.
+  ever a redirect. accounts.py puts @login_required outermost and redirects
+  first; library.py and school.py put @require_http_methods outermost but
+  allow GET and POST, so an anonymous GET or POST is a redirect there too.
+  Both are defensible; neither is documented anywhere else.
 * A user with no profile at all is a de-facto student.
 """
 
-import os
-import shutil
-import tempfile
 
 from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from django.urls import reverse
 from unittest.mock import patch
 import json
 
-from ..models import AdminProfile, Chat, QuizAnswer, StudentProfile, TeacherProfile
-from .base import PASSWORD, FakeAdapter, MasteryPilotTestCase
+from ..models import (
+    AdminProfile, Chat, CurriculumFile, QuizAnswer, StudentProfile, TeacherProfile,
+)
+from ..library import store_upload
+from .base import PASSWORD, FakeAdapter, LibraryTestCase, MasteryPilotTestCase
 from .test_schools_sections import SchoolsWorldMixin
 
 
@@ -97,11 +100,20 @@ class AnonymousAccessTests(MasteryPilotTestCase):
         """chat.py stacks @require_http_methods outermost, so this is 405."""
         self.assertEqual(self.client.get(reverse("api_chat")).status_code, 405)
 
-    def test_auth_check_precedes_method_in_the_curriculum_module(self):
-        """curriculum.py stacks @login_required outermost, so this redirects."""
-        self.assertEqual(
-            self.client.get(reverse("curriculum_delete")).status_code, 302
-        )
+    def test_anonymous_library_requests_redirect_to_login(self):
+        """library.py allows GET and POST, so an anonymous caller is sent to log in."""
+        for name, method in (
+            ("course_library", "get"), ("course_library", "post"),
+            ("section_library", "get"), ("section_library", "post"),
+            ("library_file", "get"),
+        ):
+            with self.subTest(view=name, method=method):
+                response = getattr(self.client, method)(reverse(name, args=[1]))
+                self.assertEqual(response.status_code, 302)
+                self.assertTrue(response["Location"].startswith("/login/"))
+
+    def test_the_library_file_view_is_get_only(self):
+        self.assertEqual(self.client.post(reverse("library_file", args=[1])).status_code, 405)
 
     @override_settings(ALLOW_SIGNUP=True)
     def test_signup_is_public(self):
@@ -140,9 +152,25 @@ class StudentAccessTests(MasteryPilotTestCase):
             with self.subTest(view=name):
                 self.assertEqual(self.client.post(reverse(name)).status_code, 302)
 
-    def test_student_cannot_upload_or_delete_curriculum(self):
-        self.assertEqual(self.client.post(reverse("upload_curriculum")).status_code, 302)
-        self.assertEqual(self.client.post(reverse("curriculum_delete")).status_code, 302)
+    def test_student_cannot_use_the_libraries(self):
+        """A 404, so a student cannot tell which libraries exist."""
+        course = self.make_course(self.make_school("Perm School"), "Perm Course")
+        teacher = self.make_teacher("perm_lib_teacher")
+        section = self.make_section(course, teacher)
+        stored = CurriculumFile.objects.create(
+            course=course, name="a.txt", sha256="0" * 64, size=1,
+        )
+        for name, target in (("course_library", course), ("section_library", section)):
+            url = reverse(name, args=[target.id])
+            for action in ("upload", "delete"):
+                with self.subTest(view=name, action=action):
+                    response = self.client.post(
+                        url, {"action": action, "file_id": stored.id, "confirm": "1"},
+                    )
+                    self.assertEqual(response.status_code, 404)
+            self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.get(reverse("library_file", args=[stored.id])).status_code, 404)
+        self.assertTrue(CurriculumFile.objects.filter(pk=stored.pk).exists())
 
     def test_student_only_sees_their_own_sessions(self):
         mine = self.make_session(self.student, title="Mine")
@@ -251,8 +279,19 @@ class TeacherAccessTests(MasteryPilotTestCase):
             with self.subTest(view=name):
                 self.assertEqual(self.client.post(reverse(name)).status_code, 302)
 
-    def test_teacher_cannot_delete_curriculum(self):
-        self.assertEqual(self.client.post(reverse("curriculum_delete")).status_code, 302)
+    def test_teacher_cannot_delete_baseline_curriculum(self):
+        """The baseline is the school's; a teacher only manages their section's library."""
+        section = self.teacher.teacherprofile.sections.get()
+        stored = CurriculumFile.objects.create(
+            course=section.course, name="a.txt", sha256="0" * 64, size=1,
+        )
+        url = reverse("course_library", args=[section.course_id])
+
+        self.assertEqual(self.client.get(url).status_code, 404)
+        response = self.client.post(url, {"action": "delete", "file_id": stored.id, "confirm": "1"})
+
+        self.assertEqual(response.status_code, 404)
+        self.assertTrue(CurriculumFile.objects.filter(pk=stored.pk).exists())
 
     def test_teacher_can_view_an_assigned_students_progress(self):
         response = self.client.get(reverse("progress_detail"), {"student_id": self.mine.id})
@@ -421,8 +460,21 @@ class SchoolAdminAccessTests(SchoolsWorldMixin, MasteryPilotTestCase):
 
         self.assertEqual(response.status_code, 200)
 
-    def test_school_admin_cannot_delete_curriculum(self):
-        self.assertEqual(self.client.post(reverse("curriculum_delete")).status_code, 302)
+    def test_school_admin_cannot_touch_another_schools_curriculum(self):
+        stored = CurriculumFile.objects.create(
+            course=self.beta_algebra, name="a.txt", sha256="0" * 64, size=1,
+        )
+        url = reverse("course_library", args=[self.beta_algebra.id])
+
+        self.assertEqual(self.client.get(url).status_code, 404)
+        response = self.client.post(url, {"action": "delete", "file_id": stored.id, "confirm": "1"})
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(
+            self.client.get(reverse("section_library", args=[self.d_algebra.id])).status_code, 404,
+        )
+        self.assertEqual(self.client.get(reverse("library_file", args=[stored.id])).status_code, 404)
+        self.assertTrue(CurriculumFile.objects.filter(pk=stored.pk).exists())
 
     def test_school_admin_cannot_reach_admin_account_endpoints(self):
         for name in ("account_create", "account_delete", "student_edit"):
@@ -642,28 +694,39 @@ class SignupCannotCreateStaffTests(MasteryPilotTestCase):
         self.assertFalse(is_teacher_or_admin(user))
 
 
-class StudentCurriculumViewTests(MasteryPilotTestCase):
+class StudentCurriculumViewTests(LibraryTestCase):
+    def setUp(self):
+        super().setUp()
+        self.course = self.make_course(self.make_school("View School"), "View Course")
+        self.teacher = self.make_teacher("lone_teacher")
+        self.make_section(self.course, self.teacher)
+        self.stored, error, _ = store_upload(
+            SimpleUploadedFile("shared.txt", b"shared curriculum bytes", content_type="text/plain"),
+            course=self.course, section=None, user=self.make_admin("view_admin"), replace=False,
+        )
+        self.assertIsNone(error)
+        self.url = reverse("library_file", args=[self.stored.id])
+
     def test_student_cannot_view_curriculum_files(self):
         self.client.force_login(self.make_student("cur_student"))
 
-        response = self.client.get(
-            reverse("curriculum_view", args=["anything.pdf"])
-        )
+        response = self.client.get(self.url)
 
-        self.assertEqual(response.status_code, 302)
-        self.assertTrue(response["Location"].startswith("/login/"))
+        self.assertEqual(response.status_code, 404)
 
-    def test_any_teacher_can_view_any_curriculum_file(self):
-        """By design: the curriculum is one shared corpus, not per-teacher."""
-        tmp = tempfile.mkdtemp(prefix="curriculum-perms-")
-        self.addCleanup(shutil.rmtree, tmp, True)
-        with open(os.path.join(tmp, "shared.txt"), "wb") as handle:
-            handle.write(b"shared curriculum bytes")
-        self.client.force_login(self.make_teacher("lone_teacher"))
+    def test_a_teacher_of_the_course_can_view_its_baseline_files(self):
+        """By design: the baseline is shared by every section of the course."""
+        self.client.force_login(self.teacher)
 
-        with override_settings(CURRICULUM_ROOT=tmp):
-            response = self.client.get(reverse("curriculum_view", args=["shared.txt"]))
-            body = b"".join(response.streaming_content)
+        response = self.client.get(self.url)
+        body = b"".join(response.streaming_content)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(body, b"shared curriculum bytes")
+
+    def test_a_teacher_of_another_course_cannot(self):
+        elsewhere = self.make_teacher("other_course_teacher")
+        self.make_section(self.make_course(self.course.school, "Other Course"), elsewhere)
+        self.client.force_login(elsewhere)
+
+        self.assertEqual(self.client.get(self.url).status_code, 404)

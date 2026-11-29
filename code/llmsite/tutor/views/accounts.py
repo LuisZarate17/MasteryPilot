@@ -11,16 +11,16 @@ from django.db.models import Prefetch, Q, Sum
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_http_methods
-import os
 
 from ..forms import SignupForm
 from ..models import (
-    AdminProfile, Enrollment, Quiz, School, SchoolAdminProfile, Section, StudentProfile,
-    StudentProgress, TeacherProfile,
+    AdminProfile, Course, CurriculumFile, Enrollment, Quiz, School, SchoolAdminProfile, Section,
+    StudentProfile, StudentProgress, TeacherProfile,
 )
 from ..utils import (
     is_admin, is_school_admin, is_teacher_or_admin, school_admin_school, visible_students,
 )
+from .curriculum import _refresh_after_files_deleted
 
 # Fewest graded questions before a low quiz average flags a student for
 # intervention; one wrong answer on a one-question quiz is not a trend.
@@ -122,9 +122,25 @@ def dashboard_page(request):
         .prefetch_related(Prefetch("enrollments", queryset=shown, to_attr="shown_enrollments"))
     )
 
-    files = []
-    if os.path.exists(settings.CURRICULUM_ROOT):
-        files = sorted(os.listdir(settings.CURRICULUM_ROOT))
+    # The libraries this viewer can open: courses' baselines for the district
+    # admin (all) and a school admin (their school's), grouped by school, and
+    # the sections a teacher teaches.
+    library_courses = []
+    if is_admin_flag or school_admin_school(request.user) is not None:
+        courses = Course.objects.select_related("school")
+        if not is_admin_flag:
+            courses = courses.filter(school=school_admin_school(request.user))
+        by_school = {}
+        for course in courses.order_by("school__name", "name"):
+            by_school.setdefault(course.school, []).append(course)
+        library_courses = list(by_school.items())
+    library_sections = []
+    if teacher_profile is not None:
+        library_sections = list(
+            Section.objects.filter(teacher=teacher_profile)
+            .select_related("course__school", "teacher__user")
+            .order_by("course__school__name", "course__name")
+        )
 
     # Get intervention list
     intervention_list = []
@@ -162,7 +178,8 @@ def dashboard_page(request):
         "admins": admins,
         "students": students,
         "intervention_list": intervention_list,
-        "curriculum_files": files,
+        "library_courses": library_courses,
+        "library_sections": library_sections,
         "is_admin": is_admin_flag,
         "is_teacher": is_teacher_flag,
         "is_school_admin": is_school_admin(request.user),
@@ -327,8 +344,11 @@ def account_delete(request):
         return redirect("dashboard")
 
     username = user.username
+    # A teacher's account takes their sections, and the sections' documents, with it.
+    files = CurriculumFile.objects.filter(section__teacher__user=user).count()
     user.delete()
     messages.success(request, f"Deleted account {username}.")
+    _refresh_after_files_deleted(request, files)
     return redirect("dashboard")
 
 

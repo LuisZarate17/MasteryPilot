@@ -8,26 +8,19 @@ Three defects pinned here:
 * The CSV export wrote student-controlled text straight into cells, so a
   message starting with "=" ran as a formula in the teacher's spreadsheet.
 * A second teacher uploading a file with an existing name overwrote the first
-  teacher's document, and every upload failure was a silent redirect.
+  teacher's document, and every upload failure was a silent redirect. (Now each
+  section has its own library, and a replace has to be asked for.)
 """
 
 import csv
 import io
 import json
-import os
-import shutil
-import tempfile
-from unittest import mock
 
-from django.contrib.messages import get_messages
-from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import override_settings
 from django.urls import reverse
 
-import rag
-
+from ..models import CurriculumFile
 from ..views.chat import _has_student_message
-from .base import MasteryPilotTestCase
+from .base import LibraryTestCase, MasteryPilotTestCase
 
 BOOTSTRAP = (
     "Here is your student information:\nName: Ada\nSchool: WSU\n"
@@ -217,86 +210,98 @@ class CsvFormulaInjectionTests(TranscriptVisibilityBase):
         self.assertIn("=HYPERLINK(\"http://evil\")", self.json_texts())
 
 
-class CurriculumOverwriteTests(MasteryPilotTestCase):
-    def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="curriculum-overwrite-")
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-        rag.default_index.invalidate = lambda: None
-        self.addCleanup(rag.default_index.__dict__.pop, "invalidate", None)
-        # An upload rebuilds the index; there is no embedder in the test run.
-        patcher = mock.patch.object(rag, "ensure_curriculum_loaded")
-        patcher.start()
-        self.addCleanup(patcher.stop)
+class CurriculumOverwriteTests(LibraryTestCase):
+    """A document is only replaced on purpose, and only by someone who may.
 
+    Each teacher's section has a library of its own, so one teacher cannot
+    reach another's files at all; within a library, a second upload under an
+    existing name needs the Replace box ticked.
+    """
+
+    def setUp(self):
+        super().setUp()
         self.teacher_a = self.make_teacher("tv_teacher_a")
         self.teacher_b = self.make_teacher("tv_teacher_b")
         self.admin = self.make_admin("tv_admin")
+        course = self.make_course(self.make_school("TV School"), "TV Course")
+        self.section_a = self.make_section(course, self.teacher_a)
+        self.section_b = self.make_section(course, self.teacher_b)
+        self.url_a = reverse("section_library", args=[self.section_a.id])
+        self.url_b = reverse("section_library", args=[self.section_b.id])
+        self.course_url = reverse("course_library", args=[course.id])
 
-    def upload(self, user, name, content, content_type="text/plain", **extra):
+    def upload(self, user, url, name, content, content_type="text/plain", **extra):
         self.client.force_login(user)
-        with override_settings(CURRICULUM_ROOT=self.tmp):
-            return self.client.post(
-                reverse("upload_curriculum"),
-                {"title": "t", "file": SimpleUploadedFile(name, content, content_type=content_type)},
-                **extra,
-            )
+        return self.post_upload(url, name, content, content_type, **extra)
 
-    def seed(self, name, content):
-        """A document teacher A already uploaded, without queuing a message."""
-        with open(os.path.join(self.tmp, name), "wb") as handle:
-            handle.write(content)
+    def stored(self, section, name):
+        return CurriculumFile.objects.get(section=section, name=name)
 
-    def stored(self, name):
-        with open(os.path.join(self.tmp, name), "rb") as handle:
+    def content(self, section, name):
+        with open(self.stored(section, name).path(), "rb") as handle:
             return handle.read()
 
-    def texts(self, response):
-        return [(m.level_tag, str(m)) for m in get_messages(response.wsgi_request)]
-
     def test_a_teacher_cannot_overwrite_another_teachers_file(self):
-        self.seed("x.txt", b"A's bytes")
+        self.upload(self.teacher_a, self.url_a, "x.txt", b"A's bytes")
 
-        response = self.upload(self.teacher_b, "x.txt", b"B's bytes")
+        response = self.upload(self.teacher_b, self.url_a, "x.txt", b"B's bytes", replace=True)
 
-        self.assertEqual(self.stored("x.txt"), b"A's bytes")
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.content(self.section_a, "x.txt"), b"A's bytes")
+
+    def test_a_teacher_cannot_overwrite_their_own_file_without_saying_so(self):
+        self.upload(self.teacher_a, self.url_a, "x.txt", b"A's bytes")
+
+        response = self.upload(self.teacher_a, self.url_a, "x.txt", b"newer bytes")
+
+        self.assertEqual(self.content(self.section_a, "x.txt"), b"A's bytes")
         self.assertEqual(response.status_code, 302)
-        levels = [level for level, _ in self.texts(response)]
-        self.assertEqual(levels, ["error"])
-        self.assertIn("already exists", self.texts(response)[0][1])
+        self.assertEqual([level for level, _ in self.shown(response)], ["error"])
+        self.assertIn("already exists", self.shown(response)[0][1])
 
-    def test_an_admin_replaces_an_existing_file(self):
-        self.seed("x.txt", b"A's bytes")
+    def test_a_teacher_replaces_their_own_file_when_they_say_so(self):
+        self.upload(self.teacher_a, self.url_a, "x.txt", b"A's bytes")
 
-        response = self.upload(self.admin, "x.txt", b"admin's bytes")
+        response = self.upload(self.teacher_a, self.url_a, "x.txt", b"newer bytes", replace=True)
 
-        self.assertEqual(self.stored("x.txt"), b"admin's bytes")
-        self.assertEqual([level for level, _ in self.texts(response)], ["success"])
+        self.assertEqual(self.content(self.section_a, "x.txt"), b"newer bytes")
+        self.assertEqual([level for level, _ in self.shown(response)], ["success"])
+
+    def test_an_admin_replaces_an_existing_baseline_file(self):
+        self.upload(self.admin, self.course_url, "x.txt", b"A's bytes")
+
+        response = self.upload(self.admin, self.course_url, "x.txt", b"admin's bytes", replace=True)
+
+        stored = CurriculumFile.objects.get(section=None, name="x.txt")
+        with open(stored.path(), "rb") as handle:
+            self.assertEqual(handle.read(), b"admin's bytes")
+        self.assertEqual([level for level, _ in self.shown(response)], ["success"])
 
     def test_a_successful_upload_adds_a_success_message(self):
-        response = self.upload(self.teacher_a, "fresh.txt", b"hello")
+        response = self.upload(self.teacher_a, self.url_a, "fresh.txt", b"hello")
 
-        self.assertEqual(self.stored("fresh.txt"), b"hello")
-        self.assertEqual([level for level, _ in self.texts(response)], ["success"])
+        self.assertEqual(self.content(self.section_a, "fresh.txt"), b"hello")
+        self.assertEqual([level for level, _ in self.shown(response)], ["success"])
 
     def test_a_disallowed_extension_adds_an_error_message(self):
         response = self.upload(
-            self.teacher_a, "run.exe", b"MZ", content_type="application/octet-stream"
+            self.teacher_a, self.url_a, "run.exe", b"MZ", content_type="application/octet-stream"
         )
 
-        self.assertFalse(os.path.exists(os.path.join(self.tmp, "run.exe")))
-        self.assertEqual([level for level, _ in self.texts(response)], ["error"])
+        self.assertFalse(CurriculumFile.objects.exists())
+        self.assertEqual([level for level, _ in self.shown(response)], ["error"])
 
     def test_a_missing_file_adds_an_error_message(self):
         self.client.force_login(self.teacher_a)
-        with override_settings(CURRICULUM_ROOT=self.tmp):
-            response = self.client.post(reverse("upload_curriculum"), {"title": "t"})
 
-        self.assertEqual([level for level, _ in self.texts(response)], ["error"])
+        response = self.client.post(self.url_a, {"action": "upload"})
+
+        self.assertEqual([level for level, _ in self.shown(response)], ["error"])
 
     def test_the_message_is_rendered_on_the_next_page(self):
-        self.seed("x.txt", b"A's bytes")
+        self.upload(self.teacher_a, self.url_a, "x.txt", b"A's bytes")
 
-        response = self.upload(self.teacher_b, "x.txt", b"B's bytes", follow=True)
+        response = self.upload(self.teacher_a, self.url_a, "x.txt", b"B's bytes", follow=True)
 
-        self.assertContains(response, "A file named x.txt already exists")
+        self.assertContains(response, "A file named x.txt already exists here")
         self.assertContains(response, 'role="status"')

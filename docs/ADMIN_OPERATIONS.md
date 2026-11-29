@@ -13,7 +13,7 @@ Admins can:
 - View all teachers, admins, and students.
 - Create and delete accounts.
 - Edit a student's school and sections.
-- Upload, view, and delete curriculum files.
+- Upload, view, and delete files in any course's baseline library, and in any section's library.
 - Export chat data for students.
 - View student progress and chat history.
 
@@ -24,17 +24,17 @@ Teachers can:
 - View assigned students.
 - View progress for assigned students.
 - View chat history for assigned students.
-- Upload and view curriculum files.
+- Upload, view, replace, and delete files in the libraries of their own sections, and choose which of the course's baseline files each section uses.
 - Export chat data for assigned students.
 
-Teachers cannot delete curriculum files or perform full account administration.
+Teachers cannot change a course's baseline library or perform full account administration.
 
 ## Dashboard Sections
 
 The custom dashboard is the main staff interface. It contains:
 
 - Students
-- Curriculum
+- Libraries
 - Intervention
 - Accounts
 - Export Data
@@ -94,23 +94,42 @@ message in the server log, and the rest of the curriculum still indexes.
 
 ### When changes take effect
 
-Uploading or deleting a file rebuilds the search index before the page
+Uploading, replacing or deleting a file rebuilds the search index before the page
 returns, so the upload or delete takes as long as the rebuild (seconds for a
 pilot-sized curriculum, about 40 seconds for the full textbook). If the rebuild
 fails, the page says so and the index is rebuilt the next time a chat session
 opens. Deleted documents stop being retrievable once it is rebuilt and stay
 gone across restarts — there is no cached copy to clear by hand.
 
-### Curriculum storage
+### Libraries and storage
 
-Uploaded files are stored in the Django `CURRICULUM_ROOT` directory on the application server.
+Each course has a **baseline** library that every section of the course shares,
+and each section has a library of its own. The dashboard's Libraries section
+lists the libraries you can open; the school page links to every course's and
+section's library.
+
+Uploaded files are stored under the Django `CURRICULUM_ROOT` directory on the
+application server, in folders named by id, so renaming a course or teacher never
+moves a file:
+
+- `CURRICULUM_ROOT/<school id>/<course id>/baseline/<file>`
+- `CURRICULUM_ROOT/<school id>/<course id>/sections/<section id>/<file>`
+
+Deleting a course, section or school deletes its files from disk too, and the
+confirmation page says how many files that is.
 
 ### Who can perform actions
 
-- Teachers and admins can upload files.
-- Teachers and admins can view files.
-- A teacher cannot overwrite a file that already exists; the upload is refused with an "already exists" message. Only admins can replace a file.
-- Only admins can delete files.
+- The district admin and the school's admin upload, replace, view and delete the files in a course's baseline.
+- The district admin, the school's admin and the section's teacher upload, replace, view and delete the files in that section's library.
+- The school's admin and the section's teacher choose which baseline files the section uses (On/Off on the section's page). The district admin does not.
+- A teacher can read the baseline files of any course they teach a section of, and only their own section's files.
+- Uploading a file whose name already exists in the same library is refused unless "Replace a file with the same name" is ticked.
+- Uploading a file whose contents are identical to a file already in scope is refused, naming that file: a section's file may not repeat a baseline file of the course or another file of the section, and a baseline file may not repeat another baseline file.
+
+Search still covers every library: the tutor's search index is built from the
+whole `CURRICULUM_ROOT` until per-class search lands, so a file switched off for a
+section is still retrievable for now.
 
 ## Student Monitoring
 
@@ -223,7 +242,6 @@ python manage.py refresh_all_progress --user-id <id>
 - A chat message is capped at 4,000 characters, and a student can create at most 10 sessions a minute.
 - There is no login throttling or account lockout.
 - No bulk account UI is present in the dashboard.
-- Curriculum library does not currently track upload timestamps in the UI.
 - Export is per-student, not bulk by class or date range.
 - The application uses SQLite by default.
 - Password reset email is configured for console output unless deployment changes it.

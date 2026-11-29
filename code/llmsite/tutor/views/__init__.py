@@ -1,6 +1,6 @@
 """Views for the tutor app.
 
-Split across five modules by concern. Everything public is re-exported here,
+Split across six modules by concern. Everything public is re-exported here,
 so `from tutor import views` and `from .views import <name>` keep working and
 urls.py needs no knowledge of the layout.
 """
@@ -32,9 +32,11 @@ from .curriculum import (
     ALLOWED_UPLOAD_TYPES,
     MAX_UPLOAD_SIZE,
     api_export_chats,
-    curriculum_delete,
-    curriculum_view,
-    upload_curriculum,
+)
+from .library import (
+    course_library,
+    library_file,
+    section_library,
 )
 from .progress import (
     landing_page,
@@ -65,16 +67,16 @@ __all__ = [
     "api_session_messages",
     "chat_history",
     "chat_page",
-    "curriculum_delete",
-    "curriculum_view",
+    "course_library",
     "dashboard_page",
     "ensure_llm_initialized",
     "landing_page",
+    "library_file",
     "manage_school",
     "manage_schools",
     "progress_detail",
     "progress_summary",
+    "section_library",
     "signup",
     "student_edit",
-    "upload_curriculum",
 ]

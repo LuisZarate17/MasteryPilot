@@ -44,16 +44,23 @@
               Rename
             </button>
           </form>
-          <form method="post" class="inline">
-            {% csrf_token %}
-            <input type="hidden" name="action" value="course_delete">
-            <input type="hidden" name="course_id" value="{{ course.id }}">
-            <button
-              type="submit"
-              class="inline-flex items-center rounded-lg border border-red-200 px-3 py-1 text-xs font-semibold text-red-600 hover:bg-red-50">
-              Delete course
-            </button>
-          </form>
+          <div class="flex items-center gap-2">
+            <a
+              href="{% url 'course_library' course.id %}"
+              class="inline-flex items-center rounded-lg border px-3 py-1 text-xs font-semibold hover:bg-gray-50">
+              Library
+            </a>
+            <form method="post" class="inline">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="course_delete">
+              <input type="hidden" name="course_id" value="{{ course.id }}">
+              <button
+                type="submit"
+                class="inline-flex items-center rounded-lg border border-red-200 px-3 py-1 text-xs font-semibold text-red-600 hover:bg-red-50">
+                Delete course
+              </button>
+            </form>
+          </div>
         </div>
 
         {% for section in course.section_list %}
@@ -64,6 +71,11 @@
                 <span class="text-xs text-gray-500">&middot; {{ section.enrolled|length }} enrolled</span>
               </p>
               <div class="flex flex-wrap items-center gap-2">
+                <a
+                  href="{% url 'section_library' section.id %}"
+                  class="inline-flex items-center rounded-lg border px-3 py-1 text-xs font-semibold hover:bg-gray-50">
+                  Library
+                </a>
                 <form method="post" class="inline-flex items-center gap-2">
                   {% csrf_token %}
                   <input type="hidden" name="action" value="section_teacher">

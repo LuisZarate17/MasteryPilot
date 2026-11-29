@@ -1,9 +1,16 @@
 
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
 from django.contrib.auth import get_user_model
+from django.utils import timezone
+import logging
+import os
 import uuid
 from django.conf import settings
+
+logger = logging.getLogger(__name__)
 
 
 class Session(models.Model):
@@ -178,6 +185,124 @@ class Enrollment(models.Model):
     def save(self, *args, **kwargs):
         self.course_id = self.section.course_id
         super().save(*args, **kwargs)
+
+
+def library_folder(school_id, course_id, section_id=None):
+    """The directory a library's files live in, under CURRICULUM_ROOT.
+
+    Ids, not names, so renaming a school, course or teacher never moves a file
+    and no name can build a path that leads somewhere else.
+    """
+    base = os.path.join(str(settings.CURRICULUM_ROOT), str(school_id), str(course_id))
+    if section_id is None:
+        return os.path.join(base, "baseline")
+    return os.path.join(base, "sections", str(section_id))
+
+
+class CurriculumFile(models.Model):
+    """One uploaded document: in a course's baseline, or in one section's own library."""
+    course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name="files")
+    # Null means the file is in the course's baseline, which every section of
+    # the course shares. Denormalised course, as on Enrollment.
+    section = models.ForeignKey(
+        Section, on_delete=models.CASCADE, null=True, blank=True, related_name="files",
+    )
+    name = models.CharField(max_length=255)
+    sha256 = models.CharField(max_length=64, db_index=True)
+    size = models.PositiveBigIntegerField()
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="+",
+    )
+    uploaded_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["course", "name"],
+                condition=models.Q(section__isnull=True),
+                name="unique_baseline_file_name",
+            ),
+            models.UniqueConstraint(
+                fields=["section", "name"],
+                condition=models.Q(section__isnull=False),
+                name="unique_section_file_name",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.section_id and self.course_id and self.section.course_id != self.course_id:
+            raise ValidationError("The section must belong to the course.")
+
+    def save(self, *args, **kwargs):
+        if self.section_id:
+            self.course_id = self.section.course_id
+        super().save(*args, **kwargs)
+
+    @property
+    def is_baseline(self):
+        return self.section_id is None
+
+    def folder(self):
+        return library_folder(self.course.school_id, self.course_id, self.section_id)
+
+    def path(self):
+        return os.path.join(self.folder(), self.name)
+
+    def __str__(self):
+        return self.name
+
+
+class BaselineExclusion(models.Model):
+    """A section has switched one of its course's baseline files off."""
+    section = models.ForeignKey(Section, on_delete=models.CASCADE, related_name="exclusions")
+    file = models.ForeignKey(CurriculumFile, on_delete=models.CASCADE, related_name="exclusions")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["section", "file"], name="one_exclusion_per_section_file"),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.section_id and self.file_id:
+            if self.file.section_id is not None or self.file.course_id != self.section.course_id:
+                raise ValidationError("Only a baseline file of the section's course can be switched off.")
+
+    def save(self, *args, **kwargs):
+        # Not just in forms: a section file, or another course's, must never
+        # get in, whichever code path creates the row.
+        self.clean()
+        super().save(*args, **kwargs)
+
+
+@receiver(post_delete, sender=CurriculumFile)
+def remove_file_from_disk(sender, instance, **kwargs):
+    """Delete the document's bytes when its row goes, cascades included.
+
+    Waits for the commit, so a rolled-back delete keeps its file. Nothing
+    outside CURRICULUM_ROOT is ever removed.
+    """
+    try:
+        path = os.path.realpath(instance.path())
+    except Course.DoesNotExist:
+        return
+    root = os.path.realpath(str(settings.CURRICULUM_ROOT))
+    if not path.startswith(root + os.sep):
+        return
+
+    def remove():
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            logger.warning("Could not remove %s from disk", path, exc_info=True)
+
+    transaction.on_commit(remove)
+
 
 class StudentProgress(models.Model):
     """
