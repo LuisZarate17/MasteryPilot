@@ -25,7 +25,7 @@
           <button
             class="w-full text-left p-2 rounded-lg hover:bg-gray-50 text-gray-700"
             data-section="curriculum">
-            Curriculum
+            Libraries
           </button>
         </li>
         <li>
@@ -184,137 +184,60 @@
         </div>
       </div>
 
-      <!-- Curriculum section -->
+      <!-- Libraries section -->
       <div id="section-curriculum" class="space-y-6 hidden">
-        <!-- Upload form -->
-        <div class="border rounded-2xl p-4">
-          <div class="flex items-center justify-between mb-3">
-            <div>
-              <h3 class="text-base font-semibold text-gray-900">Upload curriculum</h3>
+        {% if library_courses %}
+          <div class="border rounded-2xl overflow-hidden">
+            <div class="px-4 py-3 border-b">
+              <h3 class="text-base font-semibold text-gray-900">Course baselines</h3>
               <p class="text-xs text-gray-500">
-                Upload TXT, Markdown, JSON, PDF or DOCX files to add to the curriculum library.
+                Documents every section of a course shares.
               </p>
             </div>
-          </div>
-
-          {% if is_admin or is_teacher or is_school_admin %}
-          <form
-            method="post"
-            action="{% url 'upload_curriculum' %}"
-            enctype="multipart/form-data"
-            class="space-y-3 text-sm">
-            {% csrf_token %}
-
-            <div>
-              <label class="block text-sm font-medium text-gray-700 mb-1">Title</label>
-              <input
-                type="text"
-                name="title"
-                class="w-full rounded-lg border px-3 py-2 text-sm"
-                placeholder="Example: Algebra 1, factoring practice"
-                required>
-            </div>
-
-            <div>
-              <label class="block text-sm font-medium text-gray-700 mb-1">File (TXT, MD, JSON, PDF or DOCX)</label>
-              <input
-                type="file"
-                name="file"
-                accept=".txt,.md,.json,.pdf,.docx"
-                class="block w-full text-sm"
-                required>
-            </div>
-
-            <div class="pt-2">
-              <button
-                type="submit"
-                class="rounded-lg bg-brand-600 text-white px-4 py-2 text-sm font-semibold hover:bg-brand-700">
-                Upload file
-              </button>
-            </div>
-          </form>
-          {% else %}
-            <p class="text-sm text-gray-500">
-              Only mentors and admins can upload curriculum files.
-            </p>
-          {% endif %}
-        </div>
-
-        <!-- Files table -->
-        <div class="border rounded-2xl overflow-hidden">
-          <div class="px-4 py-3 border-b flex items-center justify-between">
-            <h3 class="text-base font-semibold text-gray-900">Curriculum library</h3>
-            <p class="text-xs text-gray-500">
-              {{ curriculum_files|length }} file{% if curriculum_files|length != 1 %}s{% endif %} total
-            </p>
-          </div>
-          <table class="min-w-full text-sm">
-            <thead class="bg-gray-50 text-gray-600">
-              <tr>
-                <th class="px-4 py-2 text-left font-medium">Title</th>
-                <th class="px-4 py-2 text-left font-medium">Type</th>
-                <th class="px-4 py-2 text-left font-medium">Uploaded</th>
-                <th class="px-4 py-2 text-right font-medium">Actions</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-100">
-            {% for name in curriculum_files %}
-              <tr>
-                <!-- Title (just show filename for now) -->
-                <td class="px-4 py-2">
-                  {{ name }}
-                </td>
-
-                <!-- Type, based on extension -->
-                <td class="px-4 py-2 text-gray-600">
-                  {% with lower=name|lower %}
-                    {% if lower|slice:"-4:" == ".pdf" %}
-                      PDF
-                    {% elif lower|slice:"-4:" == ".txt" %}
-                      TXT
-                    {% else %}
-                      File
-                    {% endif %}
-                  {% endwith %}
-                </td>
-
-                <!-- Uploaded column (no timestamp available yet) -->
-                <td class="px-4 py-2 text-gray-600">
-                  N/A
-                </td>
-
-                <!-- Actions -->
-                <td class="px-4 py-2 text-right space-x-2">
-                  <a
-                    href="{% url 'curriculum_view' name %}"
-                    target="_blank"
-                    class="inline-flex items-center rounded-lg border px-3 py-1 text-xs font-semibold hover:bg-gray-50">
-                    View
-                  </a>
-
-                  {% if is_admin %}
-                    <form method="post" action="{% url 'curriculum_delete' %}" class="inline">
-                      {% csrf_token %}
-                      <input type="hidden" name="filename" value="{{ name }}">
-                      <button
-                        type="submit"
-                        class="inline-flex items-center rounded-lg border border-red-200 px-3 py-1 text-xs font-semibold text-red-600 hover:bg-red-50">
-                        Delete
-                      </button>
-                    </form>
-                  {% endif %}
-                </td>
-              </tr>
-            {% empty %}
-              <tr>
-                <td colspan="4" class="px-4 py-3 text-center text-gray-400">
-                  No curriculum files uploaded yet.
-                </td>
-              </tr>
+            {% for school, courses in library_courses %}
+              <div class="px-4 py-2 bg-gray-50 text-sm font-medium text-gray-700">{{ school.name }}</div>
+              <ul class="divide-y divide-gray-100 text-sm">
+                {% for course in courses %}
+                  <li class="px-4 py-2 flex items-center justify-between">
+                    <span>{{ course.name }}</span>
+                    <a
+                      href="{% url 'course_library' course.id %}"
+                      class="inline-flex items-center rounded-lg border px-3 py-1 text-xs font-semibold hover:bg-gray-50">
+                      Open library
+                    </a>
+                  </li>
+                {% endfor %}
+              </ul>
             {% endfor %}
-          </tbody>
-          </table>
-        </div>
+          </div>
+        {% endif %}
+
+        {% if library_sections %}
+          <div class="border rounded-2xl overflow-hidden">
+            <div class="px-4 py-3 border-b">
+              <h3 class="text-base font-semibold text-gray-900">My sections</h3>
+              <p class="text-xs text-gray-500">
+                Add your own documents to a section, and choose which baseline documents it uses.
+              </p>
+            </div>
+            <ul class="divide-y divide-gray-100 text-sm">
+              {% for section in library_sections %}
+                <li class="px-4 py-2 flex items-center justify-between">
+                  <span>{{ section.course.name }} <span class="text-xs text-gray-500">&middot; {{ section.course.school.name }}</span></span>
+                  <a
+                    href="{% url 'section_library' section.id %}"
+                    class="inline-flex items-center rounded-lg border px-3 py-1 text-xs font-semibold hover:bg-gray-50">
+                    Open library
+                  </a>
+                </li>
+              {% endfor %}
+            </ul>
+          </div>
+        {% endif %}
+
+        {% if not library_courses and not library_sections %}
+          <p class="text-sm text-gray-400">No libraries yet. Courses and sections are set up under Manage schools.</p>
+        {% endif %}
       </div>
 
       <!-- Export section -->
@@ -924,8 +847,8 @@
       title = "Students";
       subtitle = "View students in your class.";
     } else if (sectionKey === "curriculum") {
-      title = "Curriculum";
-      subtitle = "Add and remove documents to be used by the tutor in sessions.";
+      title = "Libraries";
+      subtitle = "Documents for the tutor: each course's baseline and each section's own.";
     } else if (sectionKey === "intervention") {
       title = "Intervention";
       subtitle = "View a list of students who may need extra help.";

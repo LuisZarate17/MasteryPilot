@@ -22,11 +22,12 @@ from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
 from ..models import (
-    AdminProfile, Course, Enrollment, School, SchoolAdminProfile, Section,
+    AdminProfile, Course, CurriculumFile, Enrollment, School, SchoolAdminProfile, Section,
     StudentProfile, TeacherProfile,
 )
 from ..utils import is_admin, school_admin_school
 from .accounts import _display_name_for_user, _may_manage, _password_problems, _split_full_name
+from .curriculum import _refresh_after_files_deleted
 
 MAX_DB_ID = 2**63  # ids are signed 64-bit; a larger one raises OverflowError in a query
 MAX_GRADE_LENGTH = 50
@@ -207,12 +208,14 @@ def _school_delete(request):
         sections = Section.objects.filter(course__school=school).count()
         enrolments = Enrollment.objects.filter(course__school=school).count()
         students = school.students.count()
+        files = CurriculumFile.objects.filter(course__school=school).count()
         return _confirm_delete(
             request,
             f"Delete school {school.name}?",
             [
                 f"This deletes {_count(courses, 'course')}, {_count(sections, 'section')} "
                 f"and {_count(enrolments, 'enrolment')}.",
+                f"It also deletes {_count(files, 'curriculum file')}.",
                 f"{_count(students, 'student')} keep their accounts and lose their school.",
                 "This cannot be undone.",
             ],
@@ -222,8 +225,10 @@ def _school_delete(request):
         )
 
     name = school.name
+    files = CurriculumFile.objects.filter(course__school=school).count()
     school.delete()
     messages.success(request, f"Deleted school {name}.")
+    _refresh_after_files_deleted(request, files)
     return redirect("manage_schools")
 
 
@@ -308,11 +313,13 @@ def _course_delete(request, school):
     if request.POST.get("confirm") != "1":
         sections = course.sections.count()
         enrolments = course.enrollments.count()
+        files = course.files.count()
         return _confirm_delete(
             request,
             f"Delete course {course.name}?",
             [
                 f"This deletes {_count(sections, 'section')} and {_count(enrolments, 'enrolment')}.",
+                f"It also deletes {_count(files, 'curriculum file')}.",
                 "The students keep their accounts. This cannot be undone.",
             ],
             {"action": "course_delete", "course_id": course.id},
@@ -321,8 +328,10 @@ def _course_delete(request, school):
         )
 
     name = course.name
+    files = course.files.count()
     course.delete()
     messages.success(request, f"Deleted course {name}.")
+    _refresh_after_files_deleted(request, files)
     return None
 
 
@@ -374,11 +383,13 @@ def _section_delete(request, school):
 
     if request.POST.get("confirm") != "1":
         enrolments = section.enrollments.count()
+        files = section.files.count()
         return _confirm_delete(
             request,
             f"Delete section {section}?",
             [
                 f"This deletes {_count(enrolments, 'enrolment')}.",
+                f"It also deletes {_count(files, 'curriculum file')}.",
                 "The students keep their accounts. This cannot be undone.",
             ],
             {"action": "section_delete", "section_id": section.id},
@@ -387,8 +398,10 @@ def _section_delete(request, school):
         )
 
     label = str(section)
+    files = section.files.count()
     section.delete()
     messages.success(request, f"Deleted section {label}.")
+    _refresh_after_files_deleted(request, files)
     return None
 
 

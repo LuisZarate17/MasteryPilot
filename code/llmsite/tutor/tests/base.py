@@ -14,8 +14,16 @@ an ``admin`` superuser into the local test database that CI will not have.
 Assert on explicit usernames, never on absolute counts.
 """
 
+import os
+import shutil
+import tempfile
+from unittest import mock
+
 from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
+
+import rag
 
 from ..models import (
     AdminProfile, Chat, Course, Enrollment, Quiz, School, SchoolAdminProfile,
@@ -185,6 +193,66 @@ class MasteryPilotTestCase(TestCase):
         s = self.client.session
         s["session_id"] = str(session.id)
         s.save()
+
+
+class LibraryTestCase(MasteryPilotTestCase):
+    """A temporary CURRICULUM_ROOT and a stubbed search rebuild.
+
+    The real CURRICULUM_ROOT is inside the repository, and a delete test
+    pointed at it would remove real files. Uploads and deletes rebuild the
+    index, which needs an embedder the test run has not got; the real rebuild
+    is exercised in test_rag. ``self.base`` is the directory *above* the root,
+    for tests that check nothing escapes it.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.base = tempfile.mkdtemp(prefix="library-")
+        self.addCleanup(shutil.rmtree, self.base, True)
+        self.root = os.path.join(self.base, "curriculum")
+        os.makedirs(self.root)
+        override = override_settings(CURRICULUM_ROOT=self.root)
+        override.enable()
+        self.addCleanup(override.disable)
+
+        self.invalidations = []
+        patcher = mock.patch.object(
+            rag.default_index, "invalidate",
+            side_effect=lambda: self.invalidations.append("invalidate"),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(rag, "ensure_curriculum_loaded")
+        self.rebuild = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def upload_file(name="a.txt", content=b"alpha", content_type="text/plain"):
+        return SimpleUploadedFile(name, content, content_type=content_type)
+
+    def post_upload(self, url, name="a.txt", content=b"alpha", content_type="text/plain",
+                    replace=False, **extra):
+        data = {"action": "upload", "file": self.upload_file(name, content, content_type)}
+        if replace:
+            data["replace"] = "1"
+        return self.client.post(url, data, **extra)
+
+    @staticmethod
+    def shown(response):
+        """The (level, text) messages *response*'s own request added.
+
+        Not get_messages(): a message nobody has displayed yet is carried to
+        the next request in a cookie, so a test that makes several requests
+        would see the earlier ones' messages too.
+        """
+        return [(m.level_tag, str(m)) for m in response.wsgi_request._messages._queued_messages]
+
+    def folder_listing(self):
+        """Every file under the root, as paths relative to it."""
+        found = []
+        for folder, _, names in os.walk(self.root):
+            found += [os.path.relpath(os.path.join(folder, n), self.root) for n in names]
+        return sorted(found)
 
 
 class FakeAdapter:

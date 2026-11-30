@@ -100,7 +100,7 @@ The Intervention section highlights students who may need extra support based on
 
 ### 4. Upload curriculum
 
-Teachers can upload TXT, Markdown, JSON, PDF or DOCX curriculum documents in the Curriculum section. These files become part of the curriculum library used by the system.
+Open the Libraries section of the dashboard and choose one of your sections. A section's library holds your own TXT, Markdown, JSON, PDF or DOCX documents, and shows the course's baseline documents, which you can switch on or off for your section. To replace a document, upload one with the same name and tick "Replace a file with the same name". An upload that is identical to a document already in the baseline or in your section is refused. For now the tutor's search still covers every library.
 
 ### 5. Export student chat data
 
@@ -114,7 +114,7 @@ Admins can perform all teacher actions plus:
 - Delete accounts
 - Edit student class data
 - Assign or remove mentor relationships
-- Delete curriculum files
+- Manage each course's baseline library and any section's library
 - Export data for any student
 
 ## Common Tasks

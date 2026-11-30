@@ -4,10 +4,10 @@ from . import views
 from .views import (
     chat_page, api_new_session, api_chat, api_reset, signup,
     dashboard_page, account_create, account_delete, student_edit, account_password_edit,
-    upload_curriculum, curriculum_delete, curriculum_view,
     api_session_messages, api_delete_session, api_list_sessions, api_rename_session, api_export_chats,
     landing_page, progress_summary, progress_detail, chat_history,
     manage_schools, manage_school,
+    course_library, section_library, library_file,
 )
 
 urlpatterns = [
@@ -27,12 +27,12 @@ urlpatterns = [
     path("dashboard/delete_account/", account_delete, name="account_delete"),
     path("dashboard/change_account_password/", account_password_edit, name="account_password_edit"),
     path("dashboard/edit_student", student_edit, name="student_edit"),
-    path("dashboard/curriculum/upload", upload_curriculum, name="upload_curriculum"),
-    path("dashboard/curriculum/delete", curriculum_delete, name="curriculum_delete"),
     path("manage/schools/", manage_schools, name="manage_schools"),
     path("manage/school/<int:school_id>/", manage_school, name="manage_school"),
+    path("library/course/<int:course_id>/", course_library, name="course_library"),
+    path("library/section/<int:section_id>/", section_library, name="section_library"),
+    path("library/file/<int:file_id>/", library_file, name="library_file"),
     path("api/sessions/", api_list_sessions, name="api_list_sessions"),
-    path("dashboard/curriculum/view/<str:filename>", curriculum_view, name="curriculum_view"),
     path("api/session/<uuid:session_id>/messages/", api_session_messages, name="api_session_messages"),
     path('api/session/<uuid:session_id>/select/', views.api_select_session, name='api_select_session'),
     path('api/session/<uuid:session_id>/init/', views.api_session_init, name='api_session_init'),
