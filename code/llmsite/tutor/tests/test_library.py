@@ -517,7 +517,7 @@ class ReplaceTests(LibraryWorld):
         self.assertEqual(saved.uploaded_by, self.da)
         self.assertGreater(saved.uploaded_at, before)
         self.assertEqual(self.folder_listing(), [os.path.relpath(saved.path(), self.root)])
-        self.assertEqual(self.invalidations, ["invalidate"])
+        self.assertEqual(self.invalidations, [self.algebra.id])
 
     def test_replace_on_a_new_name_is_just_an_upload(self):
         self.as_user(self.boss)
@@ -839,8 +839,8 @@ class DeleteTests(LibraryWorld):
         self.assertEqual(list(BaselineExclusion.objects.values_list("file_id", flat=True)), [keep.id])
         self.assertFalse(os.path.exists(path))
         self.assertTrue(os.path.exists(keep.path()))
-        self.assertEqual(self.invalidations, ["invalidate"])
-        self.rebuild.assert_called_once_with(self.root)
+        self.assertEqual(self.invalidations, [self.algebra.id])
+        self.rebuild.assert_called_once_with(self.folder_of(self.algebra))
 
     def test_deleting_a_section_file_rebuilds_the_index(self):
         own = self.make_file(self.algebra, self.a_algebra, "notes.txt", b"notes")
@@ -852,7 +852,7 @@ class DeleteTests(LibraryWorld):
             )
 
         self.assertEqual(self.shown(response), [("success", "Deleted notes.txt.")])
-        self.rebuild.assert_called_once_with(self.root)
+        self.rebuild.assert_called_once_with(self.folder_of(self.algebra))
 
     def test_the_section_delete_also_asks_first(self):
         own = self.make_file(self.algebra, self.a_algebra, "notes.txt", b"notes")
@@ -879,7 +879,7 @@ class DeleteTests(LibraryWorld):
         self.rebuild.side_effect = RuntimeError("embedder would not load")
         self.as_user(self.boss)
 
-        with self.assertLogs("tutor.views.curriculum", level="WARNING"):
+        with self.assertLogs("tutor.library", level="WARNING"):
             response = self.client.post(
                 self.course_url, {"action": "delete", "file_id": ch1.id, "confirm": "1"},
             )
@@ -1031,7 +1031,7 @@ class CascadeTests(LibraryWorld):
 
         self.assertContains(response, "It also deletes 4 curriculum files.")
 
-    def test_a_confirmed_course_delete_removes_the_files_and_refreshes_the_index(self):
+    def test_a_confirmed_course_delete_removes_the_files_and_drops_the_index(self):
         self.as_user(self.boss)
 
         with self.captureOnCommitCallbacks(execute=True):
@@ -1045,8 +1045,9 @@ class CascadeTests(LibraryWorld):
         self.assertEqual(
             self.folder_listing(), [os.path.relpath(self.cells.path(), self.root)],
         )
-        self.assertEqual(self.invalidations, ["invalidate"])
-        self.rebuild.assert_called_once_with(self.root)
+        self.assertEqual(self.dropped, [(self.algebra.id, self.index_dir)])
+        self.assertEqual(self.invalidations, [])
+        self.rebuild.assert_not_called()
 
     def test_a_confirmed_section_delete_refreshes_the_index(self):
         self.as_user(self.boss)
@@ -1057,16 +1058,16 @@ class CascadeTests(LibraryWorld):
                 {"action": "section_delete", "section_id": self.a_algebra.id, "confirm": "1"},
             )
 
-        self.rebuild.assert_called_once_with(self.root)
+        self.rebuild.assert_called_once_with(self.folder_of(self.algebra))
 
-    def test_a_failed_rebuild_after_a_course_delete_warns(self):
+    def test_a_failed_rebuild_after_a_section_delete_warns(self):
         self.rebuild.side_effect = RuntimeError("embedder would not load")
         self.as_user(self.boss)
 
-        with self.assertLogs("tutor.views.curriculum", level="WARNING"):
+        with self.assertLogs("tutor.library", level="WARNING"):
             response = self.client.post(
                 self.school_url,
-                {"action": "course_delete", "course_id": self.algebra.id, "confirm": "1"},
+                {"action": "section_delete", "section_id": self.a_algebra.id, "confirm": "1"},
             )
 
         self.assertEqual([level for level, _ in self.shown(response)], ["success", "warning"])
@@ -1180,14 +1181,14 @@ class TeacherAccountDeleteTests(LibraryWorld):
         self.assertEqual(list(CurriculumFile.objects.values_list("pk", flat=True)), [other.pk])
         self.assertFalse(os.path.exists(path))
         self.assertTrue(os.path.exists(other.path()))
-        self.assertEqual(self.invalidations, ["invalidate"])
-        self.rebuild.assert_called_once_with(self.root)
+        self.assertEqual(self.invalidations, [self.algebra.id])
+        self.rebuild.assert_called_once_with(self.folder_of(self.algebra))
 
     def test_a_failed_refresh_after_deleting_a_teacher_warns(self):
         self.make_file(self.algebra, self.a_algebra, "notes.txt", b"notes", user=self.ms_a)
         self.rebuild.side_effect = RuntimeError("embedder would not load")
 
-        with self.assertLogs("tutor.views.curriculum", level="WARNING"):
+        with self.assertLogs("tutor.library", level="WARNING"):
             response = self.delete_account(self.ms_a)
 
         self.assertEqual(response.status_code, 302)
@@ -1211,14 +1212,14 @@ class IndexRefreshTests(LibraryWorld):
 
         self.post_upload(self.course_url, "ch1.txt", b"one")
 
-        self.assertEqual(self.invalidations, ["invalidate"])
-        self.rebuild.assert_called_once_with(self.root)
+        self.assertEqual(self.invalidations, [self.algebra.id])
+        self.rebuild.assert_called_once_with(self.folder_of(self.algebra))
 
     def test_a_failed_rebuild_does_not_fail_the_upload_and_says_so(self):
         self.rebuild.side_effect = RuntimeError("embedder would not load")
         self.as_user(self.boss)
 
-        with self.assertLogs("tutor.views.curriculum", level="WARNING"):
+        with self.assertLogs("tutor.library", level="WARNING"):
             response = self.post_upload(self.course_url, "ch1.txt", b"one")
 
         self.assertEqual(response.status_code, 302)

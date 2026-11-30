@@ -31,6 +31,12 @@ class Session(models.Model):
     # turn, read whole, never queried across sessions, and dies with the
     # session. A table would buy nothing.
     progress_ledger = models.JSONField(default=list, blank=True)
+    # The class this chat belongs to. It decides which curriculum the tutor may
+    # draw on. Null for chats from before classes, and after the section is
+    # deleted; such a chat searches nothing.
+    section = models.ForeignKey(
+        "Section", null=True, blank=True, on_delete=models.SET_NULL, related_name="sessions",
+    )
 
 
 class Chat(models.Model):
@@ -276,6 +282,27 @@ class BaselineExclusion(models.Model):
         # get in, whichever code path creates the row.
         self.clean()
         super().save(*args, **kwargs)
+
+
+@receiver(post_delete, sender=Course)
+def drop_index_of_deleted_course(sender, instance, **kwargs):
+    """Delete a course's search index files when the course is deleted.
+
+    Waits for the commit, like remove_file_from_disk, and covers every way a
+    course goes: the management screens, a school's cascade and the Django
+    admin. A failure is logged and never stops the delete.
+    """
+    course_id = instance.pk
+
+    def drop():
+        try:
+            import rag
+
+            rag.drop_course_index(course_id, str(settings.RAG_INDEX_DIR))
+        except Exception:
+            logger.exception("Could not remove the search index of course %s", course_id)
+
+    transaction.on_commit(drop)
 
 
 @receiver(post_delete, sender=CurriculumFile)

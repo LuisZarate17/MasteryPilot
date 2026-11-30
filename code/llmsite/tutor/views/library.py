@@ -19,19 +19,19 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET, require_http_methods
 import os
 
-from ..library import delete_file, store_upload
+from ..library import delete_file, refresh_course_index, store_upload
 from ..models import BaselineExclusion, Course, CurriculumFile, Section
 from ..utils import (
     can_manage_baseline, can_manage_section_files, can_open_section_library,
     can_toggle_exclusions, can_view_file,
 )
-from .curriculum import _INDEX_NOT_UPDATED, _refresh_rag_index
+from .curriculum import _INDEX_NOT_UPDATED
 from .school import _confirm_delete, _count, _find
 
 
-def _refresh_index_after_change(request):
-    """Rebuild the search index, warning if it could not be."""
-    if not _refresh_rag_index():
+def _refresh_index_after_change(request, course_id):
+    """Rebuild that course's search index, warning if it could not be."""
+    if not refresh_course_index(course_id):
         messages.warning(request, _INDEX_NOT_UPDATED)
 
 
@@ -53,14 +53,14 @@ def _upload(request, course, section):
         messages.info(request, problem)
     else:
         messages.success(request, f"Replaced {saved.name}." if replaced else f"Uploaded {saved.name}.")
-        _refresh_index_after_change(request)
+        _refresh_index_after_change(request, course.id)
 
 
 def _delete_confirmed(request, curriculum_file):
     name = curriculum_file.name
     delete_file(curriculum_file)
     messages.success(request, f"Deleted {name}.")
-    _refresh_index_after_change(request)
+    _refresh_index_after_change(request, curriculum_file.course_id)
 
 
 # ── A course's baseline ──────────────────────────────────────────────────────

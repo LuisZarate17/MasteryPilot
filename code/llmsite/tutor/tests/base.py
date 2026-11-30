@@ -51,12 +51,57 @@ except ImportError:
 SKIP_REASON = "requirements-llm.txt is not installed (run the rag-verify workflow)"
 
 
+def stub_course_indexes(test):
+    """Replace rag's per-course registry with recorders, for the length of *test*.
+
+    Sets on *test*:
+      course_index_calls  (key, folder, index_dir) per rag.course_index call
+      invalidations       keys whose index was invalidated, in order
+      rebuild             one mock behind every index's ensure_curriculum_loaded
+                          (called with the course folder)
+      dropped             (key, index_dir) per rag.drop_course_index call
+    """
+    test.course_index_calls = []
+    test.invalidations = []
+    test.dropped = []
+    test.rebuild = mock.Mock()
+    indexes = {}
+
+    def course_index(key, curriculum_path, index_dir):
+        test.course_index_calls.append((key, curriculum_path, index_dir))
+        if key not in indexes:
+            index = mock.Mock()
+            index.invalidate.side_effect = lambda: test.invalidations.append(key)
+            index.ensure_curriculum_loaded = test.rebuild
+            indexes[key] = index
+        return indexes[key]
+
+    for name, replacement in (
+        ("course_index", course_index),
+        ("drop_course_index", lambda key, index_dir: test.dropped.append((key, index_dir))),
+    ):
+        patcher = mock.patch.object(rag, name, replacement)
+        patcher.start()
+        test.addCleanup(patcher.stop)
+    test.course_indexes = indexes
+
+
 @override_settings(
     SECURE_SSL_REDIRECT=False,
     PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"],
 )
 class MasteryPilotTestCase(TestCase):
-    """Base class for every test in this suite."""
+    """Base class for every test in this suite.
+
+    Every test runs with the per-course search indexes stubbed (see
+    stub_course_indexes), so none builds a real index or writes into the real
+    RAG_INDEX_DIR.
+    """
+
+    def _pre_setup(self):
+        # Not setUp: most subclasses define their own without calling super().
+        super()._pre_setup()
+        stub_course_indexes(self)
 
     # ── User / role fixtures ─────────────────────────────────────────────────
     # Roles are profile rows, not Django Groups — see tutor/utils.py.
@@ -196,12 +241,14 @@ class MasteryPilotTestCase(TestCase):
 
 
 class LibraryTestCase(MasteryPilotTestCase):
-    """A temporary CURRICULUM_ROOT and a stubbed search rebuild.
+    """A temporary CURRICULUM_ROOT and RAG_INDEX_DIR, with search rebuilds stubbed.
 
     The real CURRICULUM_ROOT is inside the repository, and a delete test
-    pointed at it would remove real files. Uploads and deletes rebuild the
-    index, which needs an embedder the test run has not got; the real rebuild
-    is exercised in test_rag. ``self.base`` is the directory *above* the root,
+    pointed at it would remove real files. Uploads and deletes rebuild a
+    course's index, which needs an embedder the test run has not got; the real
+    rebuild is exercised in test_rag. The stub is in the base class: see
+    stub_course_indexes for what ``self.rebuild``, ``self.invalidations`` and
+    ``self.dropped`` record. ``self.base`` is the directory *above* the root,
     for tests that check nothing escapes it.
     """
 
@@ -211,20 +258,14 @@ class LibraryTestCase(MasteryPilotTestCase):
         self.addCleanup(shutil.rmtree, self.base, True)
         self.root = os.path.join(self.base, "curriculum")
         os.makedirs(self.root)
-        override = override_settings(CURRICULUM_ROOT=self.root)
+        self.index_dir = os.path.join(self.base, "rag_indexes")
+        override = override_settings(CURRICULUM_ROOT=self.root, RAG_INDEX_DIR=self.index_dir)
         override.enable()
         self.addCleanup(override.disable)
 
-        self.invalidations = []
-        patcher = mock.patch.object(
-            rag.default_index, "invalidate",
-            side_effect=lambda: self.invalidations.append("invalidate"),
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        patcher = mock.patch.object(rag, "ensure_curriculum_loaded")
-        self.rebuild = patcher.start()
-        self.addCleanup(patcher.stop)
+    def folder_of(self, course):
+        """The folder holding *course*'s baseline and section libraries."""
+        return os.path.join(self.root, str(course.school_id), str(course.id))
 
     @staticmethod
     def upload_file(name="a.txt", content=b"alpha", content_type="text/plain"):
@@ -274,11 +315,14 @@ class FakeAdapter:
         self.ledgers_seen = []
         self.waiting_on_seen = []
         self.quiz_results_seen = []
+        self.start_chat_scopes = []
+        self.scopes_seen = []
 
     def init_model(self):
         return object(), object()
 
-    def start_chat(self, model, tokenizer, student_name, student_school, student_grade, student_classes):
+    def start_chat(self, model, tokenizer, student_name, student_school, student_grade,
+                   student_classes, scope=None):
         self.start_chat_calls.append(
             {
                 "name": student_name,
@@ -287,6 +331,7 @@ class FakeAdapter:
                 "classes": student_classes,
             }
         )
+        self.start_chat_scopes.append(scope)
         messages = [
             {"role": "system", "content": "SYSTEM PROMPT"},
             {"role": "user", "content": "Here is your student information ..."},
@@ -295,7 +340,7 @@ class FakeAdapter:
         return self._greeting, messages
 
     def send_message(self, model, tokenizer, messages, new_message, ledger=None,
-                     waiting_on=None, quiz_result=None):
+                     waiting_on=None, quiz_result=None, scope=None):
         # The tutor's rules are the first row of every real conversation; a code
         # path that reaches the model without them is a bug.
         if not messages or messages[0].get("role") != "system":
@@ -325,6 +370,7 @@ class FakeAdapter:
         self.ledgers_seen.append(list(ledger or []))
         self.waiting_on_seen.append(waiting_on or "")
         self.quiz_results_seen.append(quiz_result or "")
+        self.scopes_seen.append(scope)
         updated = list(messages) + [
             {"role": "user", "content": new_message},
             {"role": "assistant", "content": self._reply},

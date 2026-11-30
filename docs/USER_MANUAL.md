@@ -41,6 +41,8 @@ Use the landing page to:
 
 Open the chat page and select `New` in the session sidebar. A new tutoring session is created and the tutor responds with an opening message.
 
+Each chat belongs to one class, and the tutor draws on that class's curriculum only. A student in one class is put in it automatically. A student in several classes picks one from the **Class** list beside `New` before starting the chat; the choice cannot be changed afterwards, so start a new chat to ask about another class. If the class has no curriculum yet (or the teacher has switched all of it off), a notice above the conversation says "Your teacher hasn't added curriculum for this class yet." and the tutor answers from its own knowledge. A chat with no class (a student who is in no class, a class the student has since left, or a chat started before classes existed) shows a different notice, "This chat isn't linked to a class, so the tutor is answering from general knowledge.", and searches no curriculum.
+
 Students can:
 
 - Ask questions
@@ -100,7 +102,7 @@ The Intervention section highlights students who may need extra support based on
 
 ### 4. Upload curriculum
 
-Open the Libraries section of the dashboard and choose one of your sections. A section's library holds your own TXT, Markdown, JSON, PDF or DOCX documents, and shows the course's baseline documents, which you can switch on or off for your section. To replace a document, upload one with the same name and tick "Replace a file with the same name". An upload that is identical to a document already in the baseline or in your section is refused. For now the tutor's search still covers every library.
+Open the Libraries section of the dashboard and choose one of your sections. A section's library holds your own TXT, Markdown, JSON, PDF or DOCX documents, and shows the course's baseline documents, which you can switch on or off for your section. To replace a document, upload one with the same name and tick "Replace a file with the same name". An upload that is identical to a document already in the baseline or in your section is refused. The tutor in a section's chats searches the baseline documents you have left on, plus your section's own documents, and nothing else; switching a document on or off takes effect on the next message.
 
 ### 5. Export student chat data
 

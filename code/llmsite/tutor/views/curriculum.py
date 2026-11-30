@@ -1,9 +1,8 @@
-"""The search-index refresh after a library change, and chat transcript export.
+"""The search-index refresh after a library delete, and chat transcript export.
 
 The library screens themselves are in library.py.
 """
 
-from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required, user_passes_test
@@ -17,8 +16,10 @@ import re
 
 # Re-exported: the upload rules moved to tutor/library.py, and callers and
 # tests still import them from here.
-from ..library import ALLOWED_UPLOAD_TYPES, MAX_UPLOAD_SIZE, _declared_type  # noqa: F401
-from ..models import Chat as DBChat, Session, StudentProfile
+from ..library import (  # noqa: F401
+    ALLOWED_UPLOAD_TYPES, MAX_UPLOAD_SIZE, _declared_type, refresh_course_index,
+)
+from ..models import Chat as DBChat, Course, Session, StudentProfile
 from ..utils import can_view_student, is_admin, is_teacher_or_admin
 from .chat import _visible_chats
 
@@ -31,37 +32,17 @@ _INDEX_NOT_UPDATED = (
 )
 
 
-def _refresh_rag_index():
-    """Rebuild the retrieval index after the curriculum changed.
+def _refresh_after_files_deleted(request, course_ids):
+    """Rebuild the search index of each course that just lost library files.
 
-    Returns True when the index now matches the folder and False when it could
-    not be updated; it never raises, because the file change itself has
-    already happened and must not be reported as a failure.
-
-    The rebuild is slow (tens of seconds for the textbook), so it is done here,
-    in the request of the staff member who changed the curriculum, rather than
-    in the first student's "New session". Opening a session still re-checks the
-    folder, which is what catches a server restart or a rebuild that failed
-    here. invalidate() comes first so the rebuild cannot be skipped as current.
-
-    Imported here rather than at module scope: rag is import-safe, but this
-    keeps the dependency visible at the two call sites that create it.
+    A course that no longer exists is skipped: deleting a course drops its index
+    by itself (see models.py). Empty *course_ids* means nothing to do.
     """
-    try:
-        import rag
-
-        rag.invalidate()
-        rag.ensure_curriculum_loaded(str(settings.CURRICULUM_ROOT))
-    except Exception as exc:
-        # The RAG stack is optional; the dashboard must work without it.
-        logger.warning("Could not rebuild the RAG index: %s", exc)
-        return False
-    return True
-
-
-def _refresh_after_files_deleted(request, files):
-    """Rebuild the search index if a delete just removed *files* curriculum documents."""
-    if files and not _refresh_rag_index():
+    surviving = set(Course.objects.filter(pk__in=set(course_ids)).values_list("pk", flat=True))
+    updated = True
+    for course_id in sorted(surviving):
+        updated = refresh_course_index(course_id) and updated
+    if not updated:
         messages.warning(request, _INDEX_NOT_UPDATED)
 
 

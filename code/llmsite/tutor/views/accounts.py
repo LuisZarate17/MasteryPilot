@@ -345,10 +345,13 @@ def account_delete(request):
 
     username = user.username
     # A teacher's account takes their sections, and the sections' documents, with it.
-    files = CurriculumFile.objects.filter(section__teacher__user=user).count()
+    course_ids = list(
+        CurriculumFile.objects.filter(section__teacher__user=user)
+        .values_list("course_id", flat=True)
+    )
     user.delete()
     messages.success(request, f"Deleted account {username}.")
-    _refresh_after_files_deleted(request, files)
+    _refresh_after_files_deleted(request, course_ids)
     return redirect("dashboard")
 
 

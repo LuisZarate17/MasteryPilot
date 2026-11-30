@@ -46,6 +46,10 @@ EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
 DEFAULT_FROM_EMAIL = 'noreply@aitutor.local'
 
 CURRICULUM_ROOT = BASE_DIR / "curriculum"
+# Where each course's search index is kept. Must be outside CURRICULUM_ROOT: an
+# index inside the folder it describes would make that folder look changed.
+# A relative value is taken from BASE_DIR, not from wherever the server was started.
+RAG_INDEX_DIR = BASE_DIR / (os.getenv("RAG_INDEX_DIR") or "rag_indexes")
 # Caps request bodies other than file uploads: the JSON the chat API reads is a
 # few hundred bytes. Uploads are limited separately by MAX_UPLOAD_SIZE in
 # tutor/views/curriculum.py, and Django does not count file parts against this.

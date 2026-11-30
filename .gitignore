@@ -43,6 +43,8 @@ curriculum/
 # a single chat left two untracked files in git status permanently.
 *.faiss
 *_docs.json
+# One index per course, kept here by default (RAG_INDEX_DIR).
+rag_indexes/
 
 # Byte-compiled / cached files
 *.pyc

@@ -225,10 +225,8 @@ def _school_delete(request):
         )
 
     name = school.name
-    files = CurriculumFile.objects.filter(course__school=school).count()
     school.delete()
     messages.success(request, f"Deleted school {name}.")
-    _refresh_after_files_deleted(request, files)
     return redirect("manage_schools")
 
 
@@ -328,10 +326,8 @@ def _course_delete(request, school):
         )
 
     name = course.name
-    files = course.files.count()
     course.delete()
     messages.success(request, f"Deleted course {name}.")
-    _refresh_after_files_deleted(request, files)
     return None
 
 
@@ -398,10 +394,12 @@ def _section_delete(request, school):
         )
 
     label = str(section)
-    files = section.files.count()
+    # Only a section's own files are in its course's index; without any, the
+    # index is already right.
+    course_ids = [section.course_id] if section.files.exists() else []
     section.delete()
     messages.success(request, f"Deleted section {label}.")
-    _refresh_after_files_deleted(request, files)
+    _refresh_after_files_deleted(request, course_ids)
     return None
 
 

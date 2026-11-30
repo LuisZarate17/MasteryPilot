@@ -13,6 +13,7 @@ remove real files. Who may do what is in test_library.
 import os
 import re
 from pathlib import Path
+from unittest import mock
 
 from django.urls import reverse
 
@@ -52,13 +53,13 @@ class CurriculumInvalidationTests(LibraryTestCase):
         self.delete(saved)
 
         self.assertFalse(os.path.exists(path))
-        self.assertEqual(self.invalidations, ["invalidate"])
+        self.assertEqual(self.invalidations, [self.course.id])
 
     def test_uploading_a_document_invalidates_the_index(self):
         self.post_upload(self.url, "new.txt", b"Fractions divide a whole.")
 
         self.assertTrue(os.path.exists(CurriculumFile.objects.get().path()))
-        self.assertEqual(self.invalidations, ["invalidate"])
+        self.assertEqual(self.invalidations, [self.course.id])
 
     def test_deleting_something_that_is_not_there_changes_nothing(self):
         self.client.post(self.url, {"action": "delete", "file_id": 10**9, "confirm": "1"})
@@ -139,27 +140,24 @@ class CurriculumInvalidationTests(LibraryTestCase):
 
     def test_a_failure_to_invalidate_does_not_break_the_upload(self):
         """The RAG stack is optional; the library has to work without it."""
-        def explode():
-            raise ImportError("no faiss here")
-
-        rag.default_index.invalidate.side_effect = explode
-
-        response = self.post_upload(self.url, "new.txt", b"content")
+        with mock.patch.object(rag, "course_index", side_effect=ImportError("no faiss here")):
+            with self.assertLogs("tutor.library", level="WARNING"):
+                response = self.post_upload(self.url, "new.txt", b"content")
 
         self.assertEqual(response.status_code, 302)
         self.assertTrue(CurriculumFile.objects.filter(name="new.txt").exists())
 
-    def test_uploading_a_document_rebuilds_the_index_for_the_curriculum_root(self):
+    def test_uploading_a_document_rebuilds_the_index_for_its_course(self):
         self.post_upload(self.url, "new.txt", b"Fractions divide a whole.")
 
-        self.rebuild.assert_called_once_with(self.root)
+        self.rebuild.assert_called_once_with(self.folder_of(self.course))
 
-    def test_deleting_a_document_rebuilds_the_index_for_the_curriculum_root(self):
+    def test_deleting_a_document_rebuilds_the_index_for_its_course(self):
         saved = self.seed()
 
         self.delete(saved)
 
-        self.rebuild.assert_called_once_with(self.root)
+        self.rebuild.assert_called_once_with(self.folder_of(self.course))
 
     def test_a_rejected_upload_does_not_rebuild(self):
         self.post_upload(self.url, "script.exe", b"MZ", "application/octet-stream")
@@ -169,7 +167,7 @@ class CurriculumInvalidationTests(LibraryTestCase):
     def test_a_failed_rebuild_does_not_fail_the_upload_and_says_so(self):
         self.rebuild.side_effect = RuntimeError("embedder would not load")
 
-        with self.assertLogs("tutor.views.curriculum", level="WARNING"):
+        with self.assertLogs("tutor.library", level="WARNING"):
             response = self.post_upload(self.url, "new.txt", b"content")
 
         self.assertEqual(response.status_code, 302)
@@ -184,7 +182,7 @@ class CurriculumInvalidationTests(LibraryTestCase):
         path = saved.path()
         self.rebuild.side_effect = RuntimeError("embedder would not load")
 
-        with self.assertLogs("tutor.views.curriculum", level="WARNING"):
+        with self.assertLogs("tutor.library", level="WARNING"):
             response = self.delete(saved)
 
         self.assertEqual(response.status_code, 302)

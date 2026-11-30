@@ -2162,3 +2162,421 @@ class RebuildThreadingTests(RagTestCase):
 
         self.assertEqual(self.loads, 2)
         self.assertEqual(len(self.index.documents), 10)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Searching only some files, and one index per course
+# ─────────────────────────────────────────────────────────────────────────────
+
+def fdoc(text, file, idx=0, source=None):
+    return {"text": text, "source": source or file, "chunk_idx": idx, "file": file}
+
+
+class FileKeyTests(RagTestCase):
+    """Every chunk records which file it came from, with "/" separators."""
+
+    def load(self, folder):
+        collected = []
+        index = rag.RagIndex()
+        index.add_documents = collected.extend
+        index.load_curriculum_folder(folder)
+        return collected
+
+    def test_a_chunk_records_its_file_relative_to_the_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "baseline", "unit1"))
+            with open(os.path.join(tmp, "baseline", "unit1", "a.txt"), "w", encoding="utf-8") as handle:
+                handle.write("Fractions divide a whole.")
+
+            chunks = self.load(tmp)
+
+        self.assertEqual({c["file"] for c in chunks}, {"baseline/unit1/a.txt"})
+
+    def test_the_key_uses_forward_slashes_for_a_windows_style_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "a.txt"), "w", encoding="utf-8") as handle:
+                handle.write("Fractions divide a whole.")
+
+            with mock.patch.object(rag, "_rel_source", return_value="sections\\4\\a.txt"):
+                chunks = self.load(tmp)
+
+        self.assertEqual({c["file"] for c in chunks}, {"sections/4/a.txt"})
+        # The source label is what it always was.
+        self.assertEqual({c["source"] for c in chunks}, {"sections\\4\\a.txt"})
+
+    def test_a_json_files_records_share_the_files_key_not_their_titles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "quiz.json"), "w", encoding="utf-8") as handle:
+                json.dump([{"title": "Week 1", "content": "Fractions divide a whole."}], handle)
+
+            chunks = self.load(tmp)
+
+        self.assertTrue(chunks)
+        self.assertEqual({c["file"] for c in chunks}, {"quiz.json"})
+        self.assertTrue(all(c["source"].startswith("quiz.json/") for c in chunks))
+
+
+class DisplaySourceTests(RagTestCase):
+    """The model sees a file's name, not the folders it is kept in."""
+
+    def label(self, **chunk):
+        message = rag.build_rag_system_message([{"text": "Body", "chunk_idx": 0, **chunk}])
+        return message.split("[Source: ")[1].split(", chunk")[0]
+
+    def test_folders_are_dropped_with_forward_slashes(self):
+        self.assertEqual(
+            self.label(source="baseline/ch1.txt", file="baseline/ch1.txt"), "ch1.txt"
+        )
+
+    def test_folders_are_dropped_with_backslashes(self):
+        self.assertEqual(
+            self.label(source="sections\\4\\notes.md", file="sections/4/notes.md"), "notes.md"
+        )
+
+    def test_a_json_title_is_kept(self):
+        self.assertEqual(
+            self.label(source="baseline/quiz.json/Week 1", file="baseline/quiz.json"),
+            "quiz.json/Week 1",
+        )
+        self.assertEqual(
+            self.label(source="baseline\\quiz.json/Week 1", file="baseline/quiz.json"),
+            "quiz.json/Week 1",
+        )
+
+    def test_a_file_at_the_root_is_unchanged(self):
+        self.assertEqual(self.label(source="ch1.txt", file="ch1.txt"), "ch1.txt")
+
+    def test_a_chunk_without_a_file_shows_its_source_as_before(self):
+        self.assertEqual(self.label(source="unit1/ch1.txt"), "unit1/ch1.txt")
+
+    def test_chunks_are_still_deduplicated_on_source_and_index(self):
+        chunk = {"text": "Body", "source": "baseline/a.txt", "file": "baseline/a.txt", "chunk_idx": 1}
+
+        message = rag.build_rag_system_message([chunk, dict(chunk)])
+
+        self.assertEqual(message.count("[Source: a.txt, chunk 1]"), 1)
+
+
+class RecordingIndex(FakeIndex):
+    """A FakeIndex that remembers how many neighbours it was asked for."""
+
+    k = None
+
+    def search(self, vec, k):
+        self.k = k
+        return super().search(vec, k)
+
+
+class ExplodingEmbedder:
+    def encode(self, *_args, **_kwargs):
+        raise AssertionError("the query must not be encoded")
+
+
+class FileRestrictedRetrievalTests(RagTestCase):
+    """allowed_files is applied before the candidate limit and the floor."""
+
+    def install(self, scores):
+        rag.default_index.embedder = FakeEmbedder()
+        rag.default_index.index = RecordingIndex([scores], [list(range(len(scores)))])
+        import sys
+        import types
+
+        fake_faiss = types.ModuleType("faiss")
+        fake_faiss.normalize_L2 = lambda _v: None
+        sys.modules["faiss"] = fake_faiss
+        self.addCleanup(sys.modules.pop, "faiss", None)
+        return rag.default_index.index
+
+    def files(self, query="q", **kwargs):
+        return [chunk["file"] for chunk in rag.retrieve(query, **kwargs)]
+
+    def test_no_restriction_is_the_old_behaviour(self):
+        rag.default_index.documents = [fdoc("one", "a.txt"), fdoc("two", "b.txt")]
+        self.install([0.9, 0.85])
+
+        self.assertEqual(sorted(self.files()), ["a.txt", "b.txt"])
+        self.assertEqual(rag.default_index.index.k, 2)
+
+    def test_the_best_scoring_file_is_never_returned_when_it_is_not_allowed(self):
+        rag.default_index.documents = [
+            fdoc("forbidden best", "secret.txt"),
+            fdoc("allowed second", "ok.txt"),
+        ]
+        self.install([0.99, 0.9])
+
+        self.assertEqual(self.files(allowed_files={"ok.txt"}), ["ok.txt"])
+
+    def test_disallowed_chunks_do_not_displace_allowed_ones(self):
+        """Thirty strong chunks from another file must not fill the candidate pool."""
+        rag.default_index.documents = (
+            [fdoc(f"secret {n}", "secret.txt", n) for n in range(30)]
+            + [fdoc(f"allowed {n}", "ok.txt", n) for n in range(3)]
+        )
+        index = self.install([0.99] * 30 + [0.9] * 3)
+
+        results = rag.retrieve("q", allowed_files={"ok.txt"})
+
+        self.assertEqual(index.k, 33)   # every vector, not just the pool
+        self.assertEqual({c["file"] for c in results}, {"ok.txt"})
+        self.assertEqual(len(results), 3)
+
+    def test_the_floor_still_applies_to_what_is_left(self):
+        rag.default_index.documents = [fdoc("secret", "secret.txt"), fdoc("weak", "ok.txt")]
+        self.install([0.99, rag.MIN_SCORE - 0.1])
+
+        self.assertEqual(self.files(allowed_files={"ok.txt"}), [])
+
+    def test_the_relative_cutoff_is_measured_against_the_best_allowed_chunk(self):
+        """A 0.99 chunk that may not be used must not make 0.6 look weak."""
+        rag.default_index.documents = [fdoc("secret", "secret.txt"), fdoc("ok", "ok.txt")]
+        self.install([0.99, 0.6])
+
+        self.assertEqual(self.files(allowed_files={"ok.txt"}), ["ok.txt"])
+
+    def test_the_sparse_leg_cannot_bring_in_a_disallowed_chunk(self):
+        """The secret chunk is the best keyword match and clears the floor too."""
+        rag.default_index.documents = [
+            fdoc("the discriminant discriminant discriminant", "secret.txt"),
+            fdoc("a note on the discriminant of a quadratic", "ok.txt"),
+        ]
+        self.install([0.9, 0.8])
+
+        self.assertEqual(self.files("discriminant", allowed_files={"ok.txt"}), ["ok.txt"])
+
+    def test_allowed_keyword_matches_are_not_crowded_out_of_the_sparse_pool(self):
+        documents = [
+            fdoc("discriminant " * 5, "secret.txt", n) for n in range(40)
+        ] + [fdoc("the discriminant", "ok.txt")]
+        rag.default_index.documents = documents
+        self.install([0.9] * 40 + [0.5])
+
+        results = rag.retrieve("discriminant", allowed_files={"ok.txt"})
+
+        self.assertEqual([c["file"] for c in results], ["ok.txt"])
+
+    def test_a_keyword_match_below_other_files_in_the_sparse_ranking_can_still_return(self):
+        """The allowed keyword match only gets in through the sparse leg.
+
+        It is pruned from the dense list by the relative cutoff (0.5 against a
+        best of 0.9), and 25 stronger keyword matches from another file rank
+        above it in BM25. Cutting the sparse list to the pool before the file
+        filter would leave nothing of this class's in it.
+        """
+        rag.default_index.documents = (
+            [fdoc("vertex " * 5, "secret.txt", n) for n in range(25)]
+            + [fdoc("lorem ipsum dolor sit amet", "other.txt", n) for n in range(30)]
+            + [fdoc("an unrelated passage", "a.txt"), fdoc("the vertex", "b.txt")]
+        )
+        self.install([0.99] * 25 + [0.1] * 30 + [0.9, 0.5])
+
+        files = self.files("vertex", allowed_files={"a.txt", "b.txt"})
+
+        self.assertIn("b.txt", files)
+        self.assertNotIn("secret.txt", files)
+
+    def test_an_empty_set_returns_nothing_without_encoding_or_searching(self):
+        rag.default_index.documents = [fdoc("one", "a.txt")]
+        rag.default_index.embedder = ExplodingEmbedder()
+        rag.default_index.index = mock.Mock()
+
+        self.assertEqual(rag.retrieve("q", allowed_files=set()), [])
+        self.assertEqual(rag.retrieve("q", allowed_files=frozenset()), [])
+        rag.default_index.index.search.assert_not_called()
+
+    def test_any_collection_will_do(self):
+        rag.default_index.documents = [fdoc("one", "a.txt"), fdoc("two", "b.txt")]
+        self.install([0.9, 0.85])
+
+        self.assertEqual(self.files(allowed_files=["b.txt"]), ["b.txt"])
+
+    def test_chunks_from_an_older_index_without_a_file_are_never_allowed(self):
+        rag.default_index.documents = [doc("old chunk")]
+        self.install([0.9])
+
+        self.assertEqual(rag.retrieve("q", allowed_files={"a.txt"}), [])
+
+
+class DotfileTests(RagTestCase):
+    """The library writes an upload to ".upload-*.part" before moving it into place."""
+
+    def test_a_temporary_upload_file_does_not_change_the_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "a.txt"), "w", encoding="utf-8") as handle:
+                handle.write("Fractions divide a whole.")
+            before = rag.scan_manifest(tmp)
+
+            with open(os.path.join(tmp, ".upload-x.part"), "w", encoding="utf-8") as handle:
+                handle.write("half an upload")
+
+            self.assertEqual(rag.scan_manifest(tmp), before)
+            self.assertEqual(list(before), ["a.txt"])
+
+    def test_dotfiles_in_subfolders_are_skipped_too(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "baseline"))
+            for name in ("ch1.txt", ".hidden.txt"):
+                with open(os.path.join(tmp, "baseline", name), "w", encoding="utf-8") as handle:
+                    handle.write("Fractions divide a whole.")
+
+            self.assertEqual(list(rag.scan_manifest(tmp)), ["baseline/ch1.txt"])
+
+    def test_a_dotfile_with_an_indexable_extension_is_not_indexed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("ch1.txt", ".hidden.txt"):
+                with open(os.path.join(tmp, name), "w", encoding="utf-8") as handle:
+                    handle.write("Fractions divide a whole.")
+            collected = []
+            index = rag.RagIndex()
+            index.add_documents = collected.extend
+
+            index.load_curriculum_folder(tmp)
+
+        self.assertEqual({c["file"] for c in collected}, {"ch1.txt"})
+
+
+class IsLoadedTests(RagTestCase):
+    def test_a_new_index_is_not_loaded(self):
+        self.assertFalse(rag.RagIndex().is_loaded())
+
+    def test_an_index_with_a_manifest_is_loaded_even_when_the_corpus_is_empty(self):
+        index = rag.RagIndex()
+        index._loaded_manifest = {}
+
+        self.assertTrue(index.is_loaded())
+
+    def test_invalidating_a_served_index_does_not_unload_it(self):
+        """The old corpus keeps being served while the new one is built."""
+        index = rag.RagIndex()
+        index.documents = [doc("served")]
+        index._loaded_manifest = {"a.txt": [1, 2]}
+
+        index.invalidate()
+
+        self.assertTrue(index.is_loaded())
+
+    def test_an_index_whose_rebuild_failed_is_not_loaded(self):
+        index = rag.RagIndex()
+        index.documents = []
+        index._loaded_manifest = None
+
+        self.assertFalse(index.is_loaded())
+
+
+class SidecarVersionTests(RagTestCase):
+    """Chunks gained a "file", so an index written before that must be rebuilt."""
+
+    def setUp(self):
+        super().setUp()
+        FakeFaiss().install(self)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.corpus = os.path.join(self.tmp.name, "corpus")
+        os.makedirs(self.corpus)
+        rag.default_index.index_path = os.path.join(self.tmp.name, "i.faiss")
+        rag.default_index.docs_path = rag.sidecar_path_for(rag.default_index.index_path)
+        rag.default_index.curriculum_path = self.corpus
+        rag.default_index.documents = [fdoc("body", "a.txt")]
+        rag.default_index.index = CountingIndex(1)
+
+    def downgrade(self, version):
+        with open(rag.default_index.docs_path, encoding="utf-8") as handle:
+            payload = json.load(handle)
+        payload["version"] = version
+        with open(rag.default_index.docs_path, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle)
+
+    def test_the_version_is_three(self):
+        self.assertEqual(rag.SIDECAR_VERSION, 3)
+
+    def test_a_version_two_sidecar_is_rejected(self):
+        rag.save_index()
+        self.downgrade(2)
+
+        with self.assertRaises(rag.IndexUnusable):
+            rag.load_index()
+
+    def test_a_version_two_sidecar_makes_the_corpus_stale_so_it_is_rebuilt(self):
+        rag.save_index(rag.scan_manifest(self.corpus))
+        self.assertFalse(rag.is_index_stale(self.corpus))
+
+        self.downgrade(2)
+
+        self.assertTrue(rag.is_index_stale(self.corpus))
+
+    def test_saving_creates_a_missing_index_directory(self):
+        nested = os.path.join(self.tmp.name, "rag_indexes", "deeper")
+        rag.default_index.index_path = os.path.join(nested, "course_1.faiss")
+        rag.default_index.docs_path = rag.sidecar_path_for(rag.default_index.index_path)
+
+        rag.save_index()
+
+        self.assertTrue(os.path.isfile(os.path.join(nested, "course_1_docs.json")))
+
+
+class CourseIndexRegistryTests(RagTestCase):
+    def setUp(self):
+        super().setUp()
+        rag._COURSE_INDEXES.clear()
+        self.addCleanup(rag._COURSE_INDEXES.clear)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = os.path.join(self.tmp.name, "rag_indexes")
+
+    def test_the_same_key_gives_the_same_index(self):
+        first = rag.course_index(5, "/corpus/5", self.dir)
+
+        self.assertIs(rag.course_index(5, "/corpus/5", self.dir), first)
+
+    def test_different_keys_give_separate_indexes(self):
+        one = rag.course_index(1, "/corpus/1", self.dir)
+        two = rag.course_index(2, "/corpus/2", self.dir)
+
+        self.assertIsNot(one, two)
+        self.assertEqual(one.curriculum_path, "/corpus/1")
+        self.assertEqual(two.curriculum_path, "/corpus/2")
+
+    def test_each_index_is_persisted_under_the_directory_by_key(self):
+        index = rag.course_index(5, "/corpus/5", self.dir)
+
+        self.assertEqual(index.index_path, os.path.join(self.dir, "course_5.faiss"))
+        self.assertEqual(index.docs_path, os.path.join(self.dir, "course_5_docs.json"))
+
+    def test_the_registry_is_safe_to_hit_from_many_threads(self):
+        found = []
+        threads = [
+            threading.Thread(target=lambda: found.append(rag.course_index(9, "/c", self.dir)))
+            for _ in range(20)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.assertEqual(len({id(index) for index in found}), 1)
+
+    def test_dropping_forgets_the_index_and_deletes_its_files(self):
+        index = rag.course_index(5, "/corpus/5", self.dir)
+        os.makedirs(self.dir)
+        for path in (index.index_path, index.docs_path):
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("x")
+
+        rag.drop_course_index(5, self.dir)
+
+        self.assertFalse(os.path.exists(index.index_path))
+        self.assertFalse(os.path.exists(index.docs_path))
+        self.assertIsNot(rag.course_index(5, "/corpus/5", self.dir), index)
+
+    def test_dropping_leaves_other_courses_alone(self):
+        other = rag.course_index(6, "/corpus/6", self.dir)
+        os.makedirs(self.dir)
+        with open(other.index_path, "w", encoding="utf-8") as handle:
+            handle.write("x")
+
+        rag.drop_course_index(5, self.dir)
+
+        self.assertTrue(os.path.exists(other.index_path))
+        self.assertIs(rag.course_index(6, "/corpus/6", self.dir), other)
+
+    def test_dropping_an_unknown_course_with_no_files_is_fine(self):
+        rag.drop_course_index(404, self.dir)

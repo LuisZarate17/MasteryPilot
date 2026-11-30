@@ -37,8 +37,9 @@ on first use; no student data is sent there.
   question it is waiting on, per session.
 - **Grounded in the district's own curriculum.** Each course has a baseline library
   and each section its own; staff upload TXT, Markdown, JSON, PDF or DOCX, retrieval
-  pulls the relevant passage and the tutor names the file it used. (Search still
-  covers every library until per-class search lands.)
+  pulls the relevant passage and the tutor names the file it used. A chat belongs
+  to one class and searches only that class's files: the course's baseline minus
+  anything the section switched off, plus the section's own.
 - **Quizzes end to end.** Generated on request, three to five questions, options shuffled
   server-side, graded, and stored so a teacher can review them.
 - **Role-based dashboards** for students, teachers and admins, with per-student

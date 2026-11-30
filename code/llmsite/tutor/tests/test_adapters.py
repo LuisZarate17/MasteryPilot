@@ -24,6 +24,7 @@ from django.conf import settings
 from django.test import SimpleTestCase
 
 import languagemodel
+from tutor.library import SearchScope
 from languagemodel import (
     MAX_CONTEXT_TOKENS,
     SPECS,
@@ -36,6 +37,26 @@ from languagemodel import (
     strip_think_blocks,
     trim_history,
 )
+
+SCOPE = SearchScope(
+    course_id=7,
+    folder="/curriculum/1/7",
+    index_dir="/rag_indexes",
+    allowed_files=frozenset({"baseline/a.txt"}),
+)
+
+
+def patch_retrieval(**retrieve_kwargs):
+    """Patch rag.course_index; the index it returns retrieves via Mock(**retrieve_kwargs).
+
+    The patcher carries the index as ``.index`` so a test can inspect the calls.
+    """
+    index = mock.Mock()
+    index.retrieve = mock.Mock(**retrieve_kwargs)
+    index.is_loaded.return_value = False
+    patcher = mock.patch("rag.course_index", return_value=index)
+    patcher.index = index
+    return patcher
 
 
 class SpecTableTests(SimpleTestCase):
@@ -335,21 +356,50 @@ class DeriveSessionTitleTests(SimpleTestCase):
 
 
 class CurriculumPathTests(SimpleTestCase):
-    def test_the_adapter_indexes_the_directory_uploads_are_written_to(self):
-        """Regression: these were two different directories.
+    def test_the_adapter_indexes_the_course_folder_of_its_scope(self):
+        """Uploads land under CURRICULUM_ROOT; the scope names the course's folder in it."""
+        opened, loaded = [], []
+        index = SimpleNamespace(ensure_curriculum_loaded=loaded.append)
 
-        Teacher uploads land in settings.CURRICULUM_ROOT, but the adapter used
-        to index a module-level path one level deeper that nothing ever wrote
-        to — so uploaded curriculum was never retrievable.
-        """
-        seen = []
-        with mock.patch.dict(
-            "sys.modules",
-            {"rag": SimpleNamespace(ensure_curriculum_loaded=seen.append)},
-        ):
-            get_adapter("qwen").load_curriculum()
+        def course_index(*args):
+            opened.append(args)
+            return index
 
-        self.assertEqual(seen, [str(settings.CURRICULUM_ROOT)])
+        with mock.patch.dict("sys.modules", {"rag": SimpleNamespace(course_index=course_index)}):
+            get_adapter("qwen").load_curriculum(SCOPE)
+
+        self.assertEqual(opened, [(7, SCOPE.folder, SCOPE.index_dir)])
+        self.assertEqual(loaded, [SCOPE.folder])
+
+    def test_start_chat_warms_the_scoped_course_index(self):
+        adapter = get_adapter("qwen")
+
+        with mock.patch.object(adapter, "load_curriculum") as load, \
+                mock.patch.object(adapter, "_generate", return_value="Hello!"):
+            adapter.start_chat(object(), object(), "Ada", "WSU", "11", "Math", scope=SCOPE)
+
+        load.assert_called_once_with(SCOPE)
+
+    def test_start_chat_still_does_the_full_check_of_a_loaded_index(self):
+        """Opening a chat is where changes made by other processes are picked up."""
+        adapter = get_adapter("qwen")
+        index = mock.Mock()
+        index.is_loaded.return_value = True
+
+        with mock.patch("rag.course_index", return_value=index), \
+                mock.patch.object(adapter, "_generate", return_value="Hello!"):
+            adapter.start_chat(object(), object(), "Ada", "WSU", "11", "Math", scope=SCOPE)
+
+        index.ensure_curriculum_loaded.assert_called_once_with(SCOPE.folder)
+
+    def test_start_chat_without_a_scope_loads_no_curriculum(self):
+        adapter = get_adapter("qwen")
+
+        with mock.patch.object(adapter, "load_curriculum") as load, \
+                mock.patch.object(adapter, "_generate", return_value="Hello!"):
+            adapter.start_chat(object(), object(), "Ada", "WSU", "11", "Math")
+
+        load.assert_not_called()
 
     def test_no_stale_module_level_curriculum_constant_remains(self):
         self.assertFalse(hasattr(languagemodel, "CURRICULUM_PATH"))
@@ -621,7 +671,7 @@ class LedgerWiringTests(SimpleTestCase):
 
         with mock.patch.object(adapter, "_generate",
                                side_effect=lambda m, t, mm, **k: seen.setdefault("m", mm) and ""), \
-                mock.patch("rag.retrieve", return_value=[]), \
+                patch_retrieval(return_value=[]), \
                 mock.patch("rag.build_rag_system_message",
                            return_value="[Curriculum Context]\na(b+c)=ab+ac"):
             adapter.send_message(
@@ -629,7 +679,7 @@ class LedgerWiringTests(SimpleTestCase):
                 [{"role": "system", "content": "S"},
                  {"role": "user", "content": "B"},
                  {"role": "assistant", "content": "H"}],
-                "next?", ledger=["Subtracted 7."],
+                "next?", ledger=["Subtracted 7."], scope=SCOPE,
             )
 
         content = seen["m"][-1]["content"]
@@ -684,9 +734,9 @@ class RagContextPlacementTests(SimpleTestCase):
             {"role": "assistant", "content": "Hello!"},
         ]
         with mock.patch.object(adapter, "_generate", side_effect=fake_generate), \
-                mock.patch("rag.retrieve", return_value=[]), \
+                patch_retrieval(return_value=[]), \
                 mock.patch("rag.build_rag_system_message", return_value=context_text):
-            adapter.send_message(object(), object(), messages, "what is a fraction")
+            adapter.send_message(object(), object(), messages, "what is a fraction", scope=SCOPE)
         return seen["messages"], messages
 
     def test_no_system_message_is_appended_after_the_conversation(self):
@@ -731,9 +781,9 @@ class RetrievalQueryWiringTests(SimpleTestCase):
             return []
 
         with mock.patch.object(adapter, "_generate", return_value="reply"), \
-                mock.patch("rag.retrieve", side_effect=fake_retrieve), \
+                patch_retrieval(side_effect=fake_retrieve), \
                 mock.patch("rag.build_rag_system_message", return_value=""):
-            adapter.send_message(object(), object(), messages, new_message)
+            adapter.send_message(object(), object(), messages, new_message, scope=SCOPE)
         return seen["query"]
 
     def test_a_follow_up_is_retrieved_against_what_came_before(self):
@@ -798,7 +848,9 @@ class StartChatCurriculumFailureTests(SimpleTestCase):
         with mock.patch.object(adapter, "load_curriculum", side_effect=AttributeError("bad")), \
                 mock.patch.object(adapter, "_generate", return_value="Hello!"), \
                 self.assertLogs("languagemodel", level="ERROR") as logged:
-            text, messages = adapter.start_chat(object(), object(), "Ada", "WSU", "11", "Math")
+            text, messages = adapter.start_chat(
+                object(), object(), "Ada", "WSU", "11", "Math", scope=SCOPE
+            )
 
         self.assertEqual(text, "Hello!")
         self.assertEqual([m["role"] for m in messages], ["system", "user", "assistant"])
@@ -813,14 +865,84 @@ class StartChatCurriculumFailureTests(SimpleTestCase):
         ]
 
         with mock.patch.object(adapter, "_generate", return_value="reply") as generate, \
-                mock.patch("rag.retrieve", side_effect=RuntimeError("no index")), \
+                patch_retrieval(side_effect=RuntimeError("no index")), \
                 self.assertLogs("languagemodel", level="ERROR"):
-            text, returned = adapter.send_message(object(), object(), messages, "hi")
+            text, returned = adapter.send_message(object(), object(), messages, "hi", scope=SCOPE)
 
         self.assertEqual(text, "reply")
         self.assertEqual(generate.call_args.args[2][-1],
                          {"role": "user", "content": "hi"})
         self.assertEqual(returned[-1], {"role": "assistant", "content": "reply"})
+
+
+class ScopedRetrievalTests(SimpleTestCase):
+    """A chat searches its own class's files, and nothing without a class."""
+
+    MESSAGES = [
+        {"role": "system", "content": "S"},
+        {"role": "user", "content": "B"},
+        {"role": "assistant", "content": "H"},
+    ]
+
+    def send(self, scope, patcher):
+        adapter = get_adapter("qwen")
+        with mock.patch.object(adapter, "_generate", return_value="reply") as generate, \
+                patcher as course_index, \
+                mock.patch("rag.build_rag_system_message", return_value="CONTEXT"):
+            adapter.send_message(
+                object(), object(), [dict(m) for m in self.MESSAGES], "what is a fraction",
+                scope=scope,
+            )
+        return generate.call_args.args[2][-1]["content"], course_index
+
+    def test_the_course_index_is_loaded_then_searched_with_the_allowed_files(self):
+        patcher = patch_retrieval(return_value=[])
+
+        content, course_index = self.send(SCOPE, patcher)
+
+        course_index.assert_called_once_with(7, SCOPE.folder, SCOPE.index_dir)
+        index = patcher.index
+        index.ensure_curriculum_loaded.assert_called_once_with(SCOPE.folder)
+        index.retrieve.assert_called_once_with(
+            "what is a fraction", allowed_files=SCOPE.allowed_files
+        )
+        self.assertIn("CONTEXT", content)
+
+    def test_a_loaded_index_is_not_checked_again_on_a_message(self):
+        """Re-checking would queue every student behind a teacher's rebuild."""
+        patcher = patch_retrieval(return_value=[])
+        patcher.index.is_loaded.return_value = True
+
+        content, _ = self.send(SCOPE, patcher)
+
+        patcher.index.ensure_curriculum_loaded.assert_not_called()
+        patcher.index.retrieve.assert_called_once()
+        self.assertIn("CONTEXT", content)
+
+    def test_an_index_never_loaded_in_this_process_is_loaded_on_the_first_message(self):
+        patcher = patch_retrieval(return_value=[])
+
+        self.send(SCOPE, patcher)
+
+        patcher.index.ensure_curriculum_loaded.assert_called_once_with(SCOPE.folder)
+
+    def test_no_scope_means_no_retrieval_at_all(self):
+        patcher = patch_retrieval(return_value=[])
+
+        content, course_index = self.send(None, patcher)
+
+        course_index.assert_not_called()
+        patcher.index.retrieve.assert_not_called()
+        self.assertEqual(content, "what is a fraction")
+
+    def test_a_scope_with_no_allowed_files_means_no_retrieval(self):
+        empty = SearchScope(7, SCOPE.folder, SCOPE.index_dir, frozenset())
+        patcher = patch_retrieval(return_value=[])
+
+        content, course_index = self.send(empty, patcher)
+
+        course_index.assert_not_called()
+        self.assertEqual(content, "what is a fraction")
 
 
 def words(text):

@@ -17,6 +17,7 @@ import threading
 import time
 import uuid
 
+from ..library import chat_sections, curriculum_notice, search_scope, session_scope
 from ..models import Chat as DBChat, Quiz, QuizAnswer, Session
 from ..models import Course, StudentProfile
 from ..utils import (
@@ -159,21 +160,25 @@ def _has_student_message(session) -> bool:
     return any(chat.role == "user" for chat in _visible_chats(chats))
 
 
-def _student_context(user):
+def _student_context(user, section=None):
     """The (name, school, grade, classes) the tutor persona is built from.
 
     Falls back to placeholders for users without a StudentProfile — staff
-    accounts and the superuser can open a session too.
+    accounts and the superuser can open a session too. A chat in a *section*
+    is told about that one class rather than every class the student is in.
     """
     name = user.get_full_name() or user.username
     try:
         profile = user.studentprofile
         school = profile.school.name if profile.school_id else ""
-        classes = ", ".join(
-            Course.objects.filter(enrollments__student=profile)
-            .order_by("name")
-            .values_list("name", flat=True)
-        )
+        if section is not None:
+            classes = section.course.name
+        else:
+            classes = ", ".join(
+                Course.objects.filter(enrollments__student=profile)
+                .order_by("name")
+                .values_list("name", flat=True)
+            )
         return name, school, profile.grade, classes
     except StudentProfile.DoesNotExist:
         return (
@@ -597,7 +602,34 @@ def _maybe_persist_quiz(session, assistant_reply_text):
 def chat_page(request):
     if is_teacher_or_admin(request.user):
         return redirect("dashboard")
-    return render(request, "chat.html")
+    return render(request, "chat.html", {"sections": list(chat_sections(request.user))})
+
+
+_INT64_MIN, _INT64_MAX = -(2 ** 63), 2 ** 63 - 1
+
+
+def _chosen_section(user, data):
+    """(section, None) for the class a new chat is in, or (None, error message).
+
+    A section is named by section_id and must be one of the user's own. Left
+    out, it is the user's only class; a user in several has to choose, and one
+    in none chats with no class.
+    """
+    sections = list(chat_sections(user))
+    raw = data.get("section_id")
+    if raw is None:
+        if len(sections) == 1:
+            return sections[0], None
+        if sections:
+            return None, "Pick a class for this chat."
+        return None, None
+    # bool is an int in Python, and an id past 64 bits would overflow the query.
+    if isinstance(raw, bool) or not isinstance(raw, int) or not _INT64_MIN <= raw <= _INT64_MAX:
+        return None, "Pick one of your classes."
+    for section in sections:
+        if section.id == raw:
+            return section, None
+    return None, "Pick one of your classes."
 
 
 @require_http_methods(["POST"])
@@ -624,7 +656,12 @@ def api_new_session(request):
     if len(title) > MAX_TITLE_LENGTH:
         return HttpResponseBadRequest(f"title must be at most {MAX_TITLE_LENGTH} characters")
 
-    name, school, grade, classes = _student_context(request.user)
+    section, problem = _chosen_section(request.user, data)
+    if problem:
+        return JsonResponse({"ok": False, "error": problem}, status=400)
+    scope = search_scope(section)
+
+    name, school, grade, classes = _student_context(request.user, section)
 
     ensure_llm_initialized()
 
@@ -638,13 +675,13 @@ def api_new_session(request):
         return unavailable
     try:
         assistant_msg, messages = _adapter().start_chat(
-            model, tokenizer, name, school, grade, classes
+            model, tokenizer, name, school, grade, classes, scope=scope
         )
     except Exception:
         logger.exception("start_chat failed")
         return unavailable
 
-    session = Session.objects.create(owner=request.user, title=title)
+    session = Session.objects.create(owner=request.user, title=title, section=section)
     request.session['session_id'] = str(session.id)
 
     # persist messages to DB
@@ -664,7 +701,8 @@ def api_new_session(request):
         "id": str(session.id),
         "title": session.title,
         "createdAt": session.created_at.isoformat(),
-        "model_text": assistant_msg
+        "model_text": assistant_msg,
+        "curriculum_notice": curriculum_notice(scope),
     })
 
 
@@ -723,6 +761,9 @@ def api_chat(request):
         # it is the state of the conversation, and leaving it out entirely left
         # the tutor with nothing to go on when a student asked for direction.
         previous = _last_assistant_message(history)
+        # Worked out per message, so a file switched off or a class left takes
+        # effect on the very next reply.
+        scope = session_scope(active_session)
         waiting_on = ""
         # A quiz is not a question the tutor is waiting on: it is answered in
         # the quiz form, and its JSON would be handed to pending_question as if
@@ -741,7 +782,7 @@ def api_chat(request):
         try:
             assistant_reply_text, messages = _adapter().send_message(
                 model, tokenizer, chat, msg, ledger=ledger, waiting_on=waiting_on,
-                quiz_result=quiz_result,
+                quiz_result=quiz_result, scope=scope,
             )
 
             # The tutor's commonest failure is repeating its previous reply
@@ -762,6 +803,7 @@ def api_chat(request):
                 nudged, _ = _adapter().send_message(
                     model, tokenizer, list(history), f"{msg}\n\n{STALL_NUDGE}",
                     ledger=ledger, waiting_on=waiting_on, quiz_result=quiz_result,
+                    scope=scope,
                 )
                 if nudged and not _is_stalled(nudged, previous):
                     assistant_reply_text = nudged
@@ -796,7 +838,7 @@ def api_chat(request):
                 if reason:
                     logger.info("Quiz request %s - regenerating once", reason)
                     retry_text, _ = _adapter().send_message(
-                        model, tokenizer, list(history), nudge, ledger=ledger
+                        model, tokenizer, list(history), nudge, ledger=ledger, scope=scope
                     )
                     retry_parsed = _try_extract_quiz_json(retry_text)
                     if retry_parsed is not None and not _is_duplicate_quiz(
@@ -1063,7 +1105,17 @@ def api_session_messages(request, session_id):
     if not is_teacher_or_admin(request.user):
         request.session['session_id'] = str(session.id)
 
-    return JsonResponse({"ok": True, "messages": messages, "quiz_attempts": quiz_attempts})
+    # The page shows the notice for the chat it has open, so switching to a
+    # session that already has messages updates it too. Only the owner's page
+    # does that; a teacher reading a transcript has no use for it.
+    notice = None
+    if session.owner_id == request.user.id:
+        notice = curriculum_notice(session_scope(session))
+
+    return JsonResponse({
+        "ok": True, "messages": messages, "quiz_attempts": quiz_attempts,
+        "curriculum_notice": notice,
+    })
 
 
 @require_http_methods(["POST"])
@@ -1085,7 +1137,10 @@ def api_session_init(request, session_id):
     # Same persona source as api_new_session. This used to hard-code a school,
     # grade and class list, so a session bootstrapped through this path told the
     # tutor things about the student that were simply untrue.
-    name, school, grade, classes = _student_context(request.user)
+    scope = session_scope(session)
+    name, school, grade, classes = _student_context(
+        request.user, session.section if scope is not None else None
+    )
 
     ensure_llm_initialized()
     if model is None or tokenizer is None:
@@ -1093,7 +1148,7 @@ def api_session_init(request, session_id):
 
     try:
         assistant_msg, messages = _adapter().start_chat(
-            model, tokenizer, name, school, grade, classes
+            model, tokenizer, name, school, grade, classes, scope=scope
         )
     except Exception:
         logger.exception("start_chat failed")
@@ -1109,7 +1164,11 @@ def api_session_init(request, session_id):
 
     request.session['session_id'] = str(session.id)
 
-    return JsonResponse({"ok": True, "model_text": assistant_msg or "Hello!"})
+    return JsonResponse({
+        "ok": True,
+        "model_text": assistant_msg or "Hello!",
+        "curriculum_notice": curriculum_notice(scope),
+    })
 
 
 @require_http_methods(["DELETE"])

@@ -1,4 +1,5 @@
-"""Storing and removing the documents in course and section libraries.
+"""Storing and removing the documents in course and section libraries, and
+what a class's chat may search.
 
 A document is written to a temporary file beside its destination first, so a
 refused upload (a duplicate, a bad name) leaves nothing behind and a replaced
@@ -12,12 +13,13 @@ from django.core.exceptions import SuspiciousFileOperation
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.text import get_valid_filename
+from dataclasses import dataclass
 import hashlib
 import logging
 import os
 import tempfile
 
-from .models import CurriculumFile, library_folder
+from .models import Course, CurriculumFile, Section, library_folder
 
 logger = logging.getLogger(__name__)
 
@@ -203,3 +205,129 @@ def delete_file(curriculum_file):
     """Delete the row, its exclusions and (once committed) its bytes on disk."""
     with transaction.atomic():
         curriculum_file.delete()
+
+
+# ── What a class's chat may search ───────────────────────────────────────────
+
+CURRICULUM_NOTICE = "Your teacher hasn't added curriculum for this class yet."
+NO_CLASS_NOTICE = (
+    "This chat isn't linked to a class, so the tutor is answering from general knowledge."
+)
+
+
+@dataclass(frozen=True)
+class SearchScope:
+    """Which files of which course one chat may draw on.
+
+    *folder* is the course's folder (holding baseline/ and sections/), *index_dir*
+    where its search index is kept, and *allowed_files* the paths inside *folder*
+    that may be searched, "/" separated.
+    """
+    course_id: int
+    folder: str
+    index_dir: str
+    allowed_files: frozenset
+
+
+def chat_sections(user):
+    """The sections *user* can chat in: the ones they are enrolled in as a student."""
+    return (
+        Section.objects
+        .filter(enrollments__student__user=user)
+        .select_related("course__school", "teacher__user")
+        .distinct()
+        .order_by("course__name", "id")
+    )
+
+
+def course_folder(school_id, course_id):
+    """The folder holding a course's baseline and section libraries."""
+    return os.path.dirname(library_folder(school_id, course_id))
+
+
+def search_scope(section):
+    """What a chat in *section* may search, or None when it has no section.
+
+    The course's baseline files except those the section has switched off,
+    plus the section's own files. Never another section's or course's files.
+    """
+    if section is None:
+        return None
+    switched_off = set(section.exclusions.values_list("file_id", flat=True))
+    allowed = {
+        f"baseline/{name}"
+        for pk, name in section.course.files.filter(section=None).values_list("id", "name")
+        if pk not in switched_off
+    }
+    allowed.update(
+        f"sections/{section.id}/{name}"
+        for name in section.files.values_list("name", flat=True)
+    )
+    return SearchScope(
+        course_id=section.course_id,
+        folder=course_folder(section.course.school_id, section.course_id),
+        index_dir=str(settings.RAG_INDEX_DIR),
+        allowed_files=frozenset(allowed),
+    )
+
+
+def session_scope(session):
+    """The scope of *session*'s chat, now.
+
+    The section counts only while its owner is still in it, so a student who
+    left the class or a teacher taken off it stops searching its files.
+    """
+    if session.section_id is None:
+        return None
+    if not chat_sections(session.owner).filter(pk=session.section_id).exists():
+        return None
+    return search_scope(session.section)
+
+
+def curriculum_notice(scope):
+    """The notice for a chat that has nothing to search, else None.
+
+    Two cases: no class at all (none chosen, one the user has left, or a chat
+    from before classes), and a class whose files are all missing or switched off.
+    """
+    if scope is None:
+        return NO_CLASS_NOTICE
+    if not scope.allowed_files:
+        return CURRICULUM_NOTICE
+    return None
+
+
+# ── The search indexes ───────────────────────────────────────────────────────
+
+def refresh_course_index(course_id):
+    """Rebuild the search index of one course after its files changed.
+
+    Returns True when the index now matches the folder and False when it could
+    not be updated; it never raises, because the file change itself has
+    already happened and must not be reported as a failure.
+
+    The rebuild is slow (tens of seconds for a textbook), so it is done in the
+    request of the staff member who changed the library rather than in the
+    first student's chat. Chatting re-checks the folder, which is what catches
+    a server restart or a rebuild that failed here. invalidate() comes first so
+    the rebuild cannot be skipped as current.
+
+    Imported here rather than at module scope: rag is import-safe, but this
+    keeps the dependency visible at the call sites that create it.
+    """
+    try:
+        import rag
+
+        school_id = Course.objects.filter(pk=course_id).values_list("school_id", flat=True).first()
+        if school_id is None:
+            # Deleted; its index is dropped when the delete commits (models.py).
+            return True
+        folder = course_folder(school_id, course_id)
+        index = rag.course_index(course_id, folder, str(settings.RAG_INDEX_DIR))
+        index.invalidate()
+        index.ensure_curriculum_loaded(folder)
+    except Exception as exc:
+        # The RAG stack is optional; the dashboard must work without it.
+        logger.warning("Could not rebuild the RAG index for course %s: %s", course_id, exc)
+        return False
+    return True

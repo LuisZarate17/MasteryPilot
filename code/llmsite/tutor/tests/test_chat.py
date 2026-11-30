@@ -376,7 +376,7 @@ class ChatTests(MasteryPilotTestCase):
             """Stalls first, helps when nudged."""
 
             def send_message(self, model, tokenizer, messages, new_message, ledger=None, waiting_on=None,
-                             quiz_result=None):
+                             quiz_result=None, scope=None):
                 self.send_message_calls.append(new_message)
                 self.ledgers_seen.append(list(ledger or []))
                 self.waiting_on_seen.append(waiting_on or "")
@@ -408,7 +408,7 @@ class ChatTests(MasteryPilotTestCase):
 
         class Stubborn(FakeAdapter):
             def send_message(self, model, tokenizer, messages, new_message, ledger=None, waiting_on=None,
-                             quiz_result=None):
+                             quiz_result=None, scope=None):
                 self.send_message_calls.append(new_message)
                 self.ledgers_seen.append(list(ledger or []))
                 self.waiting_on_seen.append(waiting_on or "")
@@ -662,7 +662,7 @@ class RepeatedQuizRegenerationTests(MasteryPilotTestCase):
 
         class Scripted(FakeAdapter):
             def send_message(self, model, tokenizer, messages, new_message,
-                             ledger=None, waiting_on=None, quiz_result=None):
+                             ledger=None, waiting_on=None, quiz_result=None, scope=None):
                 self.send_message_calls.append(new_message)
                 self.ledgers_seen.append(list(ledger or []))
                 index = min(len(self.send_message_calls) - 1, len(replies) - 1)
