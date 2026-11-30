@@ -166,10 +166,10 @@ class AnswerKeyIsWithheldTests(QuizChatTestCase):
         school = self.make_school("Integrity School")
         self.student.studentprofile.school = school
         self.student.studentprofile.save()
-        self.enrol(
-            self.student,
-            self.make_section(self.make_course(school, "Integrity Course"), teacher),
-        )
+        section = self.make_section(self.make_course(school, "Integrity Course"), teacher)
+        self.enrol(self.student, section)
+        self.session.section = section
+        self.session.save()
         self.ask_for_quiz()
 
         payload = self.messages(user=teacher)

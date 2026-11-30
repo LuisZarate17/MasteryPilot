@@ -24,7 +24,7 @@ from django.urls import reverse
 import rag
 
 from .. import library
-from ..library import CURRICULUM_NOTICE, NO_CLASS_NOTICE, SearchScope
+from ..library import CURRICULUM_NOTICE, NO_CLASS_NOTICE, NOT_IN_A_CLASS, SearchScope
 from ..models import (
     BaselineExclusion, Course, CurriculumFile, Enrollment, Section, Session,
 )
@@ -269,20 +269,28 @@ class NewSessionSectionTests(ScopeWorld):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(Session.objects.get(owner=self.ben).section, self.c_algebra)
 
-    def test_a_teacher_without_a_class_gets_a_chat_with_no_section(self):
+    def test_a_teacher_without_a_class_cannot_start_a_chat(self):
         response, adapter = self.start(self.ms_a)
 
-        self.assertEqual(response.status_code, 200)
-        self.assertIsNone(Session.objects.get(owner=self.ms_a).section)
-        self.assertEqual(adapter.start_chat_scopes, [None])
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"], NOT_IN_A_CLASS)
+        self.assertEqual(adapter.start_chat_calls, [])
+        self.assertFalse(Session.objects.filter(owner=self.ms_a).exists())
 
-    def test_a_user_in_no_class_gets_a_chat_with_no_section_and_the_notice(self):
+    def test_a_user_in_no_class_cannot_start_a_chat(self):
         response, adapter = self.start(self.dee)
 
-        self.assertEqual(response.status_code, 200)
-        self.assertIsNone(Session.objects.get(owner=self.dee).section)
-        self.assertEqual(adapter.start_chat_scopes, [None])
-        self.assertEqual(response.json()["curriculum_notice"], NO_CLASS_NOTICE)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"], NOT_IN_A_CLASS)
+        self.assertEqual(adapter.start_chat_calls, [])
+        self.assertFalse(Session.objects.filter(owner=self.dee).exists())
+
+    def test_naming_a_class_does_not_get_a_user_in_no_class_past_the_refusal(self):
+        response, _ = self.start(self.dee, section_id=self.a_algebra.id)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"], "Pick one of your classes.")
+        self.assertFalse(Session.objects.filter(owner=self.dee).exists())
 
     def test_a_class_with_no_files_gets_the_notice(self):
         response, _ = self.start(self.ben)
@@ -475,6 +483,7 @@ class ChatPageSectionPickerTests(ScopeWorld):
 
     def test_a_student_in_no_class_sees_no_picker(self):
         self.assertNotContains(self.page(self.dee), 'id="sessionSection"')
+        self.assertNotContains(self.page(self.dee), 'id="newSession"')
 
     def test_the_page_has_a_status_region_for_the_notice(self):
         response = self.page(self.ben)

@@ -24,7 +24,8 @@ from .test_chat import LoadedModel, UnloadedModel
 
 class NewSessionIntegrityTests(MasteryPilotTestCase):
     def setUp(self):
-        self.student = self.make_student("integrity_new")
+        teacher = self.make_teacher("integrity_new_teacher")
+        self.student = self.make_student("integrity_new", teacher=teacher.teacherprofile)
         self.client.force_login(self.student)
 
     def post(self):

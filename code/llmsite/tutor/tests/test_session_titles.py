@@ -87,7 +87,8 @@ class RenameTitleTests(MasteryPilotTestCase):
 
 class NewSessionTitleTests(MasteryPilotTestCase):
     def setUp(self):
-        self.student = self.make_student("newtitle_student")
+        teacher = self.make_teacher("newtitle_teacher")
+        self.student = self.make_student("newtitle_student", teacher=teacher.teacherprofile)
         self.client.force_login(self.student)
 
     def post(self, title):

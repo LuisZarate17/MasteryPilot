@@ -36,7 +36,8 @@ class TranscriptVisibilityBase(MasteryPilotTestCase):
     def setUp(self):
         self.teacher = self.make_teacher("tv_teacher")
         self.student = self.make_student("tv_student", teacher=self.teacher.teacherprofile)
-        self.session = self.make_session(self.student, title="Fractions")
+        self.section = self.student.studentprofile.enrollments.get().section
+        self.session = self.make_session(self.student, title="Fractions", section=self.section)
         self.make_chat(self.session, "system", "THE TUTOR SYSTEM PROMPT")
         self.make_chat(self.session, "user", BOOTSTRAP)
         self.make_chat(self.session, "assistant", "Hello, Ada.")
@@ -100,7 +101,7 @@ class StudentMessagesAreNotHiddenTests(TranscriptVisibilityBase):
         self.assertEqual([m["text"] for m in messages], ["Hello, Ada.", "What is a fraction?"])
 
     def test_a_legacy_bootstrap_turn_is_hidden_by_position_too(self):
-        session = self.make_session(self.student, title="Old")
+        session = self.make_session(self.student, title="Old", section=self.section)
         self.make_chat(session, "user", "Name: Ada\nSchool: WSU\nGrade: 11\nClasses: Math")
         self.make_chat(session, "assistant", "Hello!")
         self.client.force_login(self.teacher)
@@ -116,6 +117,7 @@ class OnlyTheFirstRowCanBeTheBootstrapTests(MasteryPilotTestCase):
     def setUp(self):
         self.teacher = self.make_teacher("fr_teacher")
         self.student = self.make_student("fr_student", teacher=self.teacher.teacherprofile)
+        self.section = self.student.studentprofile.enrollments.get().section
         self.client.force_login(self.teacher)
 
     def shown(self, session):
@@ -125,7 +127,7 @@ class OnlyTheFirstRowCanBeTheBootstrapTests(MasteryPilotTestCase):
     def test_with_no_greeting_the_first_student_message_is_still_shown(self):
         # start_chat persists a greeting only when it has text, so a session
         # can go straight from the bootstrap turn to the student's message.
-        session = self.make_session(self.student)
+        session = self.make_session(self.student, section=self.section)
         self.make_chat(session, "system", "THE TUTOR SYSTEM PROMPT")
         self.make_chat(session, "user", BOOTSTRAP)
         self.make_chat(session, "user", "I need help, someone is bothering me")
@@ -137,14 +139,14 @@ class OnlyTheFirstRowCanBeTheBootstrapTests(MasteryPilotTestCase):
         )
 
     def test_a_session_without_a_system_row_shows_an_ordinary_first_message(self):
-        session = self.make_session(self.student)
+        session = self.make_session(self.student, section=self.section)
         self.make_chat(session, "user", "What is a fraction?")
         self.make_chat(session, "assistant", "A part of a whole.")
 
         self.assertEqual(self.shown(session), ["What is a fraction?", "A part of a whole."])
 
     def test_a_bootstrap_shaped_message_after_the_first_row_is_shown(self):
-        session = self.make_session(self.student)
+        session = self.make_session(self.student, section=self.section)
         self.make_chat(session, "user", "Name: Ada\nSchool: WSU\nGrade: 11\nClasses: Math")
         self.make_chat(session, "assistant", "Hello!")
         self.make_chat(session, "user", "Name: x\nSchool: y\nGrade: z\nsecret")
@@ -164,7 +166,7 @@ class HasStudentMessageTests(TranscriptVisibilityBase):
     def test_true_even_if_that_row_opens_with_the_bootstrap_phrase(self):
         for text in LOOKALIKES:
             with self.subTest(text=text):
-                session = self.make_session(self.student)
+                session = self.make_session(self.student, section=self.section)
                 self.make_chat(session, "system", "S")
                 self.make_chat(session, "user", BOOTSTRAP)
                 self.make_chat(session, "assistant", "Hello.")

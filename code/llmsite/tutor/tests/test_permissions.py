@@ -213,6 +213,7 @@ class TeacherAccessTests(MasteryPilotTestCase):
         self.theirs = self.make_student(
             "unassigned", teacher=self.other_teacher.teacherprofile
         )
+        self.my_section = self.mine.studentprofile.enrollments.get().section
         self.client.force_login(self.teacher)
 
     def test_teacher_reaches_the_dashboard(self):
@@ -225,7 +226,7 @@ class TeacherAccessTests(MasteryPilotTestCase):
         self.assertIn(reverse("dashboard"), response["Location"])
 
     def test_teacher_can_list_sessions_for_an_assigned_student(self):
-        self.make_session(self.mine, title="Assigned work")
+        self.make_session(self.mine, title="Assigned work", section=self.my_section)
 
         response = self.client.get(
             reverse("api_list_sessions"), {"student_id": self.mine.id}
@@ -261,7 +262,7 @@ class TeacherAccessTests(MasteryPilotTestCase):
         self.assertEqual(response.status_code, 403)
 
     def test_teacher_can_read_an_assigned_students_session(self):
-        session = self.make_session(self.mine)
+        session = self.make_session(self.mine, section=self.my_section)
 
         response = self.client.get(reverse("api_session_messages", args=[session.id]))
 

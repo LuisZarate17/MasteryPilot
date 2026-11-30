@@ -19,8 +19,8 @@ import re
 from ..library import (  # noqa: F401
     ALLOWED_UPLOAD_TYPES, MAX_UPLOAD_SIZE, _declared_type, refresh_course_index,
 )
-from ..models import Chat as DBChat, Course, Session, StudentProfile
-from ..utils import can_view_student, is_admin, is_teacher_or_admin
+from ..models import Chat as DBChat, Course, StudentProfile
+from ..utils import can_view_student, is_admin, is_teacher_or_admin, visible_sessions
 from .chat import _visible_chats
 
 logger = logging.getLogger(__name__)
@@ -90,7 +90,7 @@ def api_export_chats(request):
             return JsonResponse({"error": "Access denied"}, status=403)
 
     sessions = list(
-        Session.objects.filter(owner=target_user).order_by("created_at", "id")
+        visible_sessions(request.user).filter(owner=target_user).order_by("created_at", "id")
     )
     session_ids = [s.id for s in sessions]
     # Export what the student and the tutor actually said, matching what
