@@ -28,6 +28,7 @@
             Libraries
           </button>
         </li>
+        {% if shows_intervention %}
         <li>
           <button
             class="w-full text-left p-2 rounded-lg hover:bg-gray-50 text-gray-700"
@@ -35,6 +36,7 @@
             Intervention{% if intervention_alert %} ⚠️{% endif %}
           </button>
         </li>
+        {% endif %}
         {% if is_admin %}
         <li>
           <button
@@ -136,21 +138,26 @@
       </div>
       
       <!-- Intervention section -->
+      {% if shows_intervention %}
       <div id="section-intervention" class="space-y-6 hidden">
         <div class="border rounded-xl overflow-hidden">
           <table class="min-w-full text-sm">
             <thead class="bg-gray-50 text-gray-600">
               <tr>
                 <th class="px-4 py-2 text-left font-medium">Name</th>
+                <th class="px-4 py-2 text-left font-medium">Class</th>
                 <th class="px-4 py-2 text-center font-medium">Status</th>
                 <th class="px-4 py-2 text-right font-medium">Actions</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">
-              {% for s, i, n in intervention_list %}
+              {% for s, i, n, section in intervention_list %}
                 <tr>
                   <td class="px-4 py-2">
                     {{ s.display_name|default:s.user.get_full_name|default:s.user.username }}
+                  </td>
+                  <td class="px-4 py-2 text-gray-600">
+                    {{ section.course.name }} — {{ section.teacher }}
                   </td>
                   <td class="px-4 py-2 text-center text-gray-600">
                     {% if i == 0 %} Struggling {% elif i == 1 %} Failing {% endif %} · {{ n }} question{{ n|pluralize }}
@@ -174,7 +181,7 @@
                 </tr>
               {% empty %}
                 <tr>
-                  <td colspan="3" class="px-4 py-3 text-center text-gray-400">
+                  <td colspan="4" class="px-4 py-3 text-center text-gray-400">
                     No students found.
                   </td>
                 </tr>
@@ -183,6 +190,7 @@
           </table>
         </div>
       </div>
+      {% endif %}
 
       <!-- Libraries section -->
       <div id="section-curriculum" class="space-y-6 hidden">
@@ -827,7 +835,7 @@
     const sections = {
       "default": document.getElementById("section-default"),
       "students": document.getElementById("section-students"),
-      "intervention": document.getElementById("section-intervention"),
+      {% if shows_intervention %}"intervention": document.getElementById("section-intervention"),{% endif %}
       "curriculum": document.getElementById("section-curriculum"),
       "export": document.getElementById("section-export"),
       "accounts": document.getElementById("section-accounts"),

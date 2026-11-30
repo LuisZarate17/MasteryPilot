@@ -9,7 +9,7 @@ from django.views.decorators.http import require_http_methods
 from ..models import Session, StudentProfile, StudentProgress
 from ..utils import (
     calculate_student_progress, can_view_student, is_admin, is_teacher_or_admin,
-    visible_sessions,
+    progress_by_class, progress_metrics, visible_sessions,
 )
 
 
@@ -101,23 +101,25 @@ def progress_detail(request):
     else:
         target_user = request.user
     
+    # Staff see only the chats they may read, and the numbers, the class rows
+    # and the history below all come from that same set. The cached
+    # StudentProgress row stays whole-student.
     metrics = calculate_student_progress(target_user)
-    
+    if target_user == request.user:
+        readable = Session.objects.filter(owner=target_user)
+    else:
+        readable = visible_sessions(request.user).filter(owner=target_user)
+        # "Current Topic" is a chat's title, so staff get the newest chat they
+        # may read, not the student's newest chat in any class.
+        metrics = progress_metrics(readable)
+    class_rows = progress_by_class(readable)
+
     try:
         progress = StudentProgress.objects.get(user=target_user)
     except StudentProgress.DoesNotExist:
         progress = None
-    
-    # Staff see only the chats they may read; the numbers above stay whole-student.
-    if target_user == request.user:
-        sessions = Session.objects.filter(owner=target_user)
-    else:
-        sessions = visible_sessions(request.user).filter(owner=target_user)
-    sessions = list(sessions.order_by('-created_at')[:20])
-    if target_user != request.user:
-        # "Current Topic" is a chat's title, so staff get the newest chat they
-        # may read, not the student's newest chat in any class.
-        metrics['current_module'] = sessions[0].title if sessions else ""
+
+    sessions = list(readable.order_by('-created_at')[:20])
     session_history = []
     
     for session in sessions:
@@ -152,6 +154,7 @@ def progress_detail(request):
         'metrics': metrics,
         'progress': progress,
         'session_history': session_history,
+        'class_rows': class_rows,
         'is_viewing_other': target_user != request.user,
     }
     

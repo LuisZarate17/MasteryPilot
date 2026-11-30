@@ -128,13 +128,13 @@ class TeacherSeesOnlyTheirClassTests(TranscriptWorld):
         self.assertEqual(response.status_code, 403)
         self.assertNotIn("Biology", response.content.decode())
 
-    def test_the_students_whole_progress_numbers_stay_whole(self):
+    def test_the_progress_numbers_count_only_the_teachers_class(self):
         self.make_chat(self.s_biology, "user", "another question")
         self.client.force_login(self.ms_a)
 
         response = self.client.get(reverse("progress_detail"), {"student_id": self.ada.id})
 
-        self.assertEqual(response.context["metrics"]["total_sessions"], 3)
+        self.assertEqual(response.context["metrics"]["total_sessions"], 1)
 
     def test_the_current_topic_is_the_newest_chat_the_viewer_may_read(self):
         # The class-less chat is ada's newest, then Biology, then Algebra.

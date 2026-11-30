@@ -43,7 +43,8 @@ on first use; no student data is sent there.
 - **Quizzes end to end.** Generated on request, three to five questions, options shuffled
   server-side, graded, and stored so a teacher can review them.
 - **Role-based dashboards** for students, teachers and admins, with per-student
-  progress and an intervention flag when a quiz average falls below threshold.
+  progress and, for teachers, a per-class intervention flag when a quiz average
+  falls below threshold.
 - **Local inference.** Qwen3, Mistral or LLaMA, 4-bit, on your own GPU. No API
   key, no third-party service receives student data, no per-token cost. The
   model weights and the embedding model come from Hugging Face on first use.

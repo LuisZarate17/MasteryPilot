@@ -2,7 +2,7 @@ from .models import (
     TeacherProfile, AdminProfile, SchoolAdminProfile, Section, StudentProfile,
     StudentProgress, Session, Chat, Quiz, QuizAnswer, Enrollment,
 )
-from django.db.models import Count, Q, Max, Exists, OuterRef
+from django.db.models import Count, Q, Max, Exists, OuterRef, Sum
 from django.utils import timezone
 from datetime import timedelta
 from decimal import Decimal
@@ -68,6 +68,19 @@ def can_view_student(user, student_profile):
     """Whether *user* may see *student_profile*; the same rule as visible_students."""
     return visible_students(user).filter(pk=student_profile.pk).exists()
 
+def teacher_sessions(user):
+    """The chats a teacher may read: the teacher clause of visible_sessions.
+
+    Chats in a section *user* teaches whose owner is still enrolled in that same
+    section. None for anyone without a TeacherProfile, or not logged in.
+    """
+    if not user.is_authenticated or not TeacherProfile.objects.filter(user=user).exists():
+        return Session.objects.none()
+    still_enrolled = Enrollment.objects.filter(
+        student__user=OuterRef("owner"), section=OuterRef("section")
+    )
+    return Session.objects.filter(Q(section__teacher__user=user) & Q(Exists(still_enrolled)))
+
 def visible_sessions(user):
     """The chats (Sessions) *user* may read.
 
@@ -87,11 +100,7 @@ def visible_sessions(user):
     school = school_admin_school(user)
     if school is not None:
         scope |= Q(owner__studentprofile__school=school)
-    if TeacherProfile.objects.filter(user=user).exists():
-        still_enrolled = Enrollment.objects.filter(
-            student__user=OuterRef("owner"), section=OuterRef("section")
-        )
-        scope |= Q(section__teacher__user=user) & Q(Exists(still_enrolled))
+    scope |= Q(pk__in=teacher_sessions(user))
     return Session.objects.filter(scope)
 
 def can_view_session(user, session):
@@ -154,40 +163,37 @@ def parse_csv_answers(csv_string: str) -> list[str]:
 
 # Progress Tracking
 
-def calculate_student_progress(user):
+def _progress_numbers(sessions):
     """
-    Aggregate student activity data and compute progress metrics.
-    Uses Option C: Hybrid approach with quiz scores as primary signal,
-    session activity as secondary signal.
-    
-    Returns dict of computed metrics and saves to StudentProgress model.
+    Compute progress metrics from only the chats in *sessions*, a Session
+    queryset. Uses Option C: Hybrid approach with quiz scores as primary
+    signal, session activity as secondary signal.
+
+    Returns (metrics, quiz_average, last_activity): the metrics dict, plus the
+    0-1 quiz average and the last-activity datetime that dict reports as a
+    percentage and an ISO string.
     """
-    # Get or create progress record
-    progress, created = StudentProgress.objects.get_or_create(user=user)
-    
-    # Query all sessions for this user
-    sessions = Session.objects.filter(owner=user)
     total_sessions = sessions.count()
-    
+
     # Get all user messages
     user_messages = Chat.objects.filter(
-        session__owner=user,
+        session__in=sessions,
         role='user'
     )
     total_messages = user_messages.count()
-    
+
     # Get all graded quizzes
     graded_quizzes = Quiz.objects.filter(
-        session__owner=user,
+        session__in=sessions,
         status='graded'
     )
-    
+
     total_quizzes = graded_quizzes.count()
 
     # Quizzes the student walked away from: requesting a new quiz marks the old
     # active one "submitted", and nothing else ever does.
     abandoned_quizzes = Quiz.objects.filter(
-        session__owner=user,
+        session__in=sessions,
         status='submitted'
     ).count()
 
@@ -244,21 +250,9 @@ def calculate_student_progress(user):
     elif last_quiz:
         last_activity = last_quiz.started_at
     
-    # Calculate activity streak
-    activity_streak = calculate_activity_streak(user)
-    
-    # Update progress record
-    progress.overall_completion_percent = overall_completion
-    progress.current_module = current_module
-    progress.quiz_average = quiz_average
-    progress.activity_streak = activity_streak
-    progress.last_activity = last_activity
-    progress.total_sessions = total_sessions
-    progress.total_quizzes = total_quizzes
-    progress.total_messages = total_messages
-    progress.save()
-    
-    return {
+    activity_streak = activity_streak_for_sessions(sessions)
+
+    metrics = {
         'overall_completion_percent': float(overall_completion),
         'current_module': current_module,
         'quiz_average': quiz_average * 100 if quiz_average is not None else None,
@@ -269,6 +263,90 @@ def calculate_student_progress(user):
         'total_messages': total_messages,
         'abandoned_quizzes': abandoned_quizzes,
     }
+    return metrics, quiz_average, last_activity
+
+
+def progress_metrics(sessions):
+    """
+    The progress numbers worked out from only the chats in *sessions*, a
+    Session queryset. Saves nothing. Same dict as calculate_student_progress.
+    """
+    return _progress_numbers(sessions)[0]
+
+
+def calculate_student_progress(user):
+    """
+    Compute progress metrics from all of *user*'s chats and save them to the
+    user's StudentProgress row.
+
+    Returns the dict of computed metrics.
+    """
+    # Get or create progress record
+    progress, created = StudentProgress.objects.get_or_create(user=user)
+
+    metrics, quiz_average, last_activity = _progress_numbers(
+        Session.objects.filter(owner=user)
+    )
+
+    # Update progress record
+    progress.overall_completion_percent = metrics['overall_completion_percent']
+    progress.current_module = metrics['current_module']
+    progress.quiz_average = quiz_average
+    progress.activity_streak = metrics['activity_streak']
+    progress.last_activity = last_activity
+    progress.total_sessions = metrics['total_sessions']
+    progress.total_quizzes = metrics['total_quizzes']
+    progress.total_messages = metrics['total_messages']
+    progress.save()
+
+    return metrics
+
+
+def progress_by_class(sessions):
+    """
+    One row per class among *sessions* (a Session queryset), plus a "No class"
+    row if any of them has no section. Ordered by course name, then section id,
+    with "No class" last.
+
+    Each row: label (as in the chat page's class picker), section (the Section
+    or None), total_sessions, total_quizzes (graded only), and quiz_average as
+    a 0-100 percentage, or None when no points are possible.
+    """
+    session_counts = {
+        row['section']: row['n']
+        for row in sessions.order_by().values('section').annotate(n=Count('id'))
+    }
+    quiz_totals = {
+        row['session__section']: row
+        for row in Quiz.objects.filter(session__in=sessions, status='graded')
+        .order_by()
+        .values('session__section')
+        .annotate(n=Count('id'), earned=Sum('earned_pts'), possible=Sum('possible_pts'))
+    }
+
+    def row_for(label, section, section_id):
+        totals = quiz_totals.get(section_id)
+        average = None
+        if totals and totals['possible']:
+            average = totals['earned'] / totals['possible'] * 100
+        return {
+            'label': label,
+            'section': section,
+            'total_sessions': session_counts[section_id],
+            'total_quizzes': totals['n'] if totals else 0,
+            'quiz_average': average,
+        }
+
+    sections = Section.objects.filter(
+        pk__in=[sid for sid in session_counts if sid is not None]
+    ).select_related('course', 'teacher__user')
+    rows = [
+        row_for(str(section), section, section.pk)
+        for section in sorted(sections, key=lambda s: (s.course.name, s.pk))
+    ]
+    if None in session_counts:
+        rows.append(row_for('No class', None, None))
+    return rows
 
 
 def calculate_activity_streak(user):
@@ -276,14 +354,19 @@ def calculate_activity_streak(user):
     Calculate consecutive days with at least one activity (chat or quiz).
     Returns the current streak count.
     """
+    return activity_streak_for_sessions(Session.objects.filter(owner=user))
+
+
+def activity_streak_for_sessions(sessions):
+    """The activity streak counted from only the chats in *sessions*."""
     # Get all activity dates (chats and quizzes)
     chat_dates = Chat.objects.filter(
-        session__owner=user,
+        session__in=sessions,
         role='user'
     ).values_list('created_at', flat=True).order_by('-created_at')
-    
+
     quiz_dates = Quiz.objects.filter(
-        session__owner=user
+        session__in=sessions
     ).values_list('started_at', flat=True).order_by('-started_at')
     
     # Combine and get unique dates
