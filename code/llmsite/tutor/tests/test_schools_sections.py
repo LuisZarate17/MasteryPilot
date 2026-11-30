@@ -743,7 +743,8 @@ class StudentSessionsJsonTests(SchoolsWorldMixin, MasteryPilotTestCase):
 
     def setUp(self):
         self.build_world()
-        self.make_session(self.ada, title="Fractions")
+        self.make_session(self.ada, title="Fractions", section=self.a_algebra)
+        self.make_session(self.ada, title="Cells", section=self.b_biology)
 
     def titles(self, user, student):
         self.client.force_login(user)
@@ -751,8 +752,9 @@ class StudentSessionsJsonTests(SchoolsWorldMixin, MasteryPilotTestCase):
         return response.status_code, [s["title"] for s in json.loads(response.content).get("sessions", [])]
 
     def test_both_of_a_students_teachers_can_list_their_sessions(self):
+        # Each teacher lists only the chats from their own class.
         self.assertEqual(self.titles(self.ms_a, self.ada), (200, ["Fractions"]))
-        self.assertEqual(self.titles(self.mr_b, self.ada), (200, ["Fractions"]))
+        self.assertEqual(self.titles(self.mr_b, self.ada), (200, ["Cells"]))
 
     def test_a_teacher_of_the_same_course_in_another_section_cannot(self):
         self.assertEqual(self.titles(self.ms_c, self.ada)[0], 403)

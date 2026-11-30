@@ -21,7 +21,10 @@ class SessionMessagesPayloadTests(MasteryPilotTestCase):
         self.student = self.make_student(
             "hist_student", teacher=self.teacher.teacherprofile
         )
-        self.session = self.make_session(self.student, title="Fractions")
+        self.session = self.make_session(
+            self.student, title="Fractions",
+            section=self.student.studentprofile.enrollments.get().section,
+        )
 
     def url(self):
         return reverse("api_session_messages", args=[self.session.id])

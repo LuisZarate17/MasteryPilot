@@ -34,7 +34,8 @@ User = get_user_model()
 
 class MessageLengthTests(MasteryPilotTestCase):
     def setUp(self):
-        self.student = self.make_student("limits_student")
+        teacher = self.make_teacher("limits_teacher")
+        self.student = self.make_student("limits_student", teacher=teacher.teacherprofile)
         self.session = self.make_session(self.student)
         self.bootstrap_session(self.session)
         self.client.force_login(self.student)
@@ -143,7 +144,8 @@ class UploadStillWorksTests(MasteryPilotTestCase):
 
 class NewSessionRateTests(MasteryPilotTestCase):
     def setUp(self):
-        self.student = self.make_student("rate_student")
+        teacher = self.make_teacher("rate_teacher")
+        self.student = self.make_student("rate_student", teacher=teacher.teacherprofile)
         self.client.force_login(self.student)
 
     def post(self):

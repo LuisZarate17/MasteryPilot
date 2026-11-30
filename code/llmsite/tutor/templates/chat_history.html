@@ -55,7 +55,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const sessionList = document.getElementById("sessionList");
     if (sessionList.children.length === 0) {
       const initialChat = document.getElementById("initial-chat")
-      initialChat.innerText = "No chat sessions found for student."
+      initialChat.innerText = "No chats you can view for this student."
     } else {
         const firstSessionId = sessionList.children[0].dataset.sessionId;
         currentSessionId = firstSessionId;

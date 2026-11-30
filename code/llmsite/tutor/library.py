@@ -213,6 +213,7 @@ CURRICULUM_NOTICE = "Your teacher hasn't added curriculum for this class yet."
 NO_CLASS_NOTICE = (
     "This chat isn't linked to a class, so the tutor is answering from general knowledge."
 )
+NOT_IN_A_CLASS = "You're not in a class yet. Ask your school to add you to one."
 
 
 @dataclass(frozen=True)

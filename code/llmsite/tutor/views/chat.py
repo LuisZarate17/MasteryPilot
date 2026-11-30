@@ -17,12 +17,14 @@ import threading
 import time
 import uuid
 
-from ..library import chat_sections, curriculum_notice, search_scope, session_scope
+from ..library import (
+    NOT_IN_A_CLASS, chat_sections, curriculum_notice, search_scope, session_scope,
+)
 from ..models import Chat as DBChat, Quiz, QuizAnswer, Session
 from ..models import Course, StudentProfile
 from ..utils import (
-    calculate_student_progress, can_view_student, is_admin, is_teacher_or_admin,
-    parse_csv_answers,
+    calculate_student_progress, can_view_session, can_view_student, is_admin,
+    is_teacher_or_admin, parse_csv_answers, visible_sessions,
 )
 
 logger = logging.getLogger(__name__)
@@ -602,7 +604,10 @@ def _maybe_persist_quiz(session, assistant_reply_text):
 def chat_page(request):
     if is_teacher_or_admin(request.user):
         return redirect("dashboard")
-    return render(request, "chat.html", {"sections": list(chat_sections(request.user))})
+    return render(request, "chat.html", {
+        "sections": list(chat_sections(request.user)),
+        "not_in_a_class": NOT_IN_A_CLASS,
+    })
 
 
 _INT64_MIN, _INT64_MAX = -(2 ** 63), 2 ** 63 - 1
@@ -613,7 +618,7 @@ def _chosen_section(user, data):
 
     A section is named by section_id and must be one of the user's own. Left
     out, it is the user's only class; a user in several has to choose, and one
-    in none chats with no class.
+    in none cannot start a chat.
     """
     sections = list(chat_sections(user))
     raw = data.get("section_id")
@@ -622,7 +627,7 @@ def _chosen_section(user, data):
             return sections[0], None
         if sections:
             return None, "Pick a class for this chat."
-        return None, None
+        return None, NOT_IN_A_CLASS
     # bool is an int in Python, and an id past 64 bits would overflow the query.
     if isinstance(raw, bool) or not isinstance(raw, int) or not _INT64_MIN <= raw <= _INT64_MAX:
         return None, "Pick one of your classes."
@@ -984,7 +989,9 @@ def api_list_sessions(request):
             if not can_view_student(request.user, student_profile):
                 return JsonResponse({"error": "Access denied"}, status=403)
 
-        sessions = Session.objects.filter(owner_id=student_id).order_by("-created_at")
+        # Even a student a teacher can see only shows the chats that teacher may
+        # read (see visible_sessions).
+        sessions = visible_sessions(request.user).filter(owner_id=student_id).order_by("-created_at")
 
     data = [{"id": str(s.id), "title": s.title, "created_at": s.created_at.isoformat()} for s in sessions]
     return JsonResponse({"sessions": data})
@@ -1004,15 +1011,11 @@ def api_session_messages(request, session_id):
         allowed = True
     elif is_teacher_or_admin(request.user):
         allowed = True
-        # Staff other than the district admin must be able to see that student
-        if not is_admin(request.user):
-            try:
-                student_profile = StudentProfile.objects.get(user=session.owner)
-            except StudentProfile.DoesNotExist:
-                return JsonResponse({"error": "Access denied"}, status=403)
-
-            if not can_view_student(request.user, student_profile):
-                return JsonResponse({"error": "Access denied"}, status=403)
+        # Staff other than the district admin may read only the chats that
+        # visible_sessions gives them: a teacher's own classes, not the
+        # student's other chats.
+        if not is_admin(request.user) and not can_view_session(request.user, session):
+            return JsonResponse({"error": "Access denied"}, status=403)
 
     if not allowed:
         return JsonResponse({"error": "Access denied"}, status=403)

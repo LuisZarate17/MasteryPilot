@@ -41,7 +41,7 @@ Use the landing page to:
 
 Open the chat page and select `New` in the session sidebar. A new tutoring session is created and the tutor responds with an opening message.
 
-Each chat belongs to one class, and the tutor draws on that class's curriculum only. A student in one class is put in it automatically. A student in several classes picks one from the **Class** list beside `New` before starting the chat; the choice cannot be changed afterwards, so start a new chat to ask about another class. If the class has no curriculum yet (or the teacher has switched all of it off), a notice above the conversation says "Your teacher hasn't added curriculum for this class yet." and the tutor answers from its own knowledge. A chat with no class (a student who is in no class, a class the student has since left, or a chat started before classes existed) shows a different notice, "This chat isn't linked to a class, so the tutor is answering from general knowledge.", and searches no curriculum.
+Each chat belongs to one class, and a student needs a class to start a chat: a student who is in none sees "You're not in a class yet. Ask your school to add you to one." instead of the chat. The tutor draws on that class's curriculum only. A student in one class is put in it automatically. A student in several classes picks one from the **Class** list beside `New` before starting the chat; the choice cannot be changed afterwards, so start a new chat to ask about another class. If the class has no curriculum yet (or the teacher has switched all of it off), a notice above the conversation says "Your teacher hasn't added curriculum for this class yet." and the tutor answers from its own knowledge. A chat with no class (one from a class the student has since left, or started before classes existed) shows a different notice, "This chat isn't linked to a class, so the tutor is answering from general knowledge.", and searches no curriculum.
 
 Students can:
 
@@ -96,6 +96,8 @@ In the Students section, teachers can:
 - Open chat history
 - Open progress details
 
+A teacher reads only the chats from their own classes: a teacher can open a chat, and it shows up in their lists, exports and progress page, only if it was started in one of their sections and the student is still in that section. A student's chats in another teacher's class, chats with no class, and chats from a class the student has left are not shown to the teacher. School admins and the district admin see all of a student's chats.
+
 ### 3. Review intervention list
 
 The Intervention section highlights students who may need extra support based on performance thresholds.
@@ -106,7 +108,7 @@ Open the Libraries section of the dashboard and choose one of your sections. A s
 
 ### 5. Export student chat data
 
-Teachers can export chat history for students assigned to them in CSV or JSON format.
+Teachers can export chat history for students assigned to them in CSV or JSON format. The export holds only the chats from the teacher's own classes.
 
 ## Admin Guide
 

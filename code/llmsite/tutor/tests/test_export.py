@@ -16,7 +16,10 @@ class ExportChatTests(MasteryPilotTestCase):
         )
         self.student_profile = self.student_user.studentprofile
 
-        self.session = self.make_session(self.student_user, title="Algebra practice")
+        self.session = self.make_session(
+            self.student_user, title="Algebra practice",
+            section=self.student_profile.enrollments.get().section,
+        )
         self.make_chat(self.session, "user", "Here is your student information: Ada")
         self.make_chat(self.session, "assistant", "Hello, Ada.")
         self.make_chat(self.session, "user", "How do I solve x + 3 = 8?")

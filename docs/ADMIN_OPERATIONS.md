@@ -74,6 +74,9 @@ Admins can update:
 - Sections (a student is in at most one section of a course, and only sections
   of their own school)
 
+Enrol a student in at least one section before they can chat: a student in no
+class cannot start a chat and is told to ask their school to add them to one.
+
 ## Curriculum Management
 
 ### Supported upload types
@@ -152,6 +155,12 @@ not switched off, plus the section's own. Another section's files, and other
 courses' files, are never searched.
 
 ## Student Monitoring
+
+A teacher reads only the chats started in their own sections by students who are
+still enrolled in that section. Chats with no class (started before classes
+existed, or whose section was deleted) and chats from a class the student has
+since left can be read by the school's admin and the district admin only. Putting
+a student back in a section lets that section's teacher read its old chats again.
 
 ### Student list
 

@@ -24,6 +24,7 @@ from ..models import Chat as DBChat, Quiz, Session
 from ..views.chat import (
     _has_student_message, _is_bootstrap_user_message, _looks_like_topic_change,
 )
+from ..library import NOT_IN_A_CLASS
 from .base import FakeAdapter, MasteryPilotTestCase
 
 
@@ -232,14 +233,17 @@ class NewSessionTests(MasteryPilotTestCase):
         self.assertEqual(adapter.start_chat_calls[0]["school"], "WSU")
         self.assertEqual(adapter.start_chat_calls[0]["classes"], "Calculus")
 
-    def test_a_user_without_a_student_profile_still_gets_a_session(self):
+    def test_a_user_without_a_student_profile_cannot_start_a_chat(self):
+        # Every chat is in a class, and a user with no profile is in none.
         staff = self.make_user("no_profile")
         self.client.force_login(staff)
 
         with LoadedModel():
             response = self.post()
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.content)["error"], NOT_IN_A_CLASS)
+        self.assertFalse(Session.objects.filter(owner=staff).exists())
 
     def test_an_unavailable_model_creates_no_session(self):
         """A session with no system prompt would run the model unconstrained."""
@@ -857,7 +861,8 @@ class LazyModelLoadTests(MasteryPilotTestCase):
         adapter.init_model.assert_not_called()
 
     def test_a_new_session_during_the_cooldown_reports_the_tutor_unavailable(self):
-        student = self.make_student("cooldown_student")
+        teacher = self.make_teacher("cooldown_teacher")
+        student = self.make_student("cooldown_student", teacher=teacher.teacherprofile)
         self.client.force_login(student)
         adapter = mock.Mock()
         chat._init_failed_at = chat.time.monotonic()

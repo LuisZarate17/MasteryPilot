@@ -161,7 +161,7 @@
     {% else %}
       <div class="text-center py-8 text-gray-500">
         <div class="text-4xl mb-2">📚</div>
-        <p>No session history available yet</p>
+        <p>{% if is_viewing_other %}No chats you can view for this student yet{% else %}No session history available yet{% endif %}</p>
       </div>
     {% endif %}
   </div>

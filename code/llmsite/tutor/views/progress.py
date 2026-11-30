@@ -7,7 +7,10 @@ from django.shortcuts import redirect, render
 from django.views.decorators.http import require_http_methods
 
 from ..models import Session, StudentProfile, StudentProgress
-from ..utils import calculate_student_progress, can_view_student, is_admin, is_teacher_or_admin
+from ..utils import (
+    calculate_student_progress, can_view_student, is_admin, is_teacher_or_admin,
+    visible_sessions,
+)
 
 
 @login_required
@@ -105,7 +108,16 @@ def progress_detail(request):
     except StudentProgress.DoesNotExist:
         progress = None
     
-    sessions = Session.objects.filter(owner=target_user).order_by('-created_at')[:20]
+    # Staff see only the chats they may read; the numbers above stay whole-student.
+    if target_user == request.user:
+        sessions = Session.objects.filter(owner=target_user)
+    else:
+        sessions = visible_sessions(request.user).filter(owner=target_user)
+    sessions = list(sessions.order_by('-created_at')[:20])
+    if target_user != request.user:
+        # "Current Topic" is a chat's title, so staff get the newest chat they
+        # may read, not the student's newest chat in any class.
+        metrics['current_module'] = sessions[0].title if sessions else ""
     session_history = []
     
     for session in sessions:

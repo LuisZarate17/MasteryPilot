@@ -1,8 +1,8 @@
 from .models import (
     TeacherProfile, AdminProfile, SchoolAdminProfile, Section, StudentProfile,
-    StudentProgress, Session, Chat, Quiz, QuizAnswer,
+    StudentProgress, Session, Chat, Quiz, QuizAnswer, Enrollment,
 )
-from django.db.models import Count, Q, Max
+from django.db.models import Count, Q, Max, Exists, OuterRef
 from django.utils import timezone
 from datetime import timedelta
 from decimal import Decimal
@@ -67,6 +67,36 @@ def visible_students(user):
 def can_view_student(user, student_profile):
     """Whether *user* may see *student_profile*; the same rule as visible_students."""
     return visible_students(user).filter(pk=student_profile.pk).exists()
+
+def visible_sessions(user):
+    """The chats (Sessions) *user* may read.
+
+    District admin: all. School admin: every chat of their school's students,
+    with or without a class. Teacher: only chats in one of their own sections
+    whose owner is still enrolled in that same section, so nothing from another
+    teacher's class, from a class the student has left, or with no class.
+    Someone who is both a teacher and a school admin gets the union; anyone
+    else gets none.
+    """
+    if is_admin(user):
+        return Session.objects.all()
+    if not user.is_authenticated:
+        return Session.objects.none()
+
+    scope = Q(pk__in=[])
+    school = school_admin_school(user)
+    if school is not None:
+        scope |= Q(owner__studentprofile__school=school)
+    if TeacherProfile.objects.filter(user=user).exists():
+        still_enrolled = Enrollment.objects.filter(
+            student__user=OuterRef("owner"), section=OuterRef("section")
+        )
+        scope |= Q(section__teacher__user=user) & Q(Exists(still_enrolled))
+    return Session.objects.filter(scope)
+
+def can_view_session(user, session):
+    """Whether *user* may read *session*; the same rule as visible_sessions."""
+    return visible_sessions(user).filter(pk=session.pk).exists()
 
 # Curriculum libraries
 #

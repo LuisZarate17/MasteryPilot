@@ -190,8 +190,8 @@ class MasteryPilotTestCase(TestCase):
     # ── Content fixtures ─────────────────────────────────────────────────────
 
     @staticmethod
-    def make_session(owner, title="Test session"):
-        return Session.objects.create(owner=owner, title=title)
+    def make_session(owner, title="Test session", section=None):
+        return Session.objects.create(owner=owner, title=title, section=section)
 
     @staticmethod
     def make_chat(session, role, message):
