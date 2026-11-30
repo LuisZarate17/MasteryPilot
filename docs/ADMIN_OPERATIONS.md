@@ -94,12 +94,32 @@ message in the server log, and the rest of the curriculum still indexes.
 
 ### When changes take effect
 
-Uploading, replacing or deleting a file rebuilds the search index before the page
-returns, so the upload or delete takes as long as the rebuild (seconds for a
-pilot-sized curriculum, about 40 seconds for the full textbook). If the rebuild
-fails, the page says so and the index is rebuilt the next time a chat session
-opens. Deleted documents stop being retrievable once it is rebuilt and stay
-gone across restarts — there is no cached copy to clear by hand.
+Each course has its own search index, kept as a pair of files named
+`course_<course id>.faiss` and `course_<course id>_docs.json` in `RAG_INDEX_DIR`
+(default `rag_indexes` beside `manage.py`; it must not be inside
+`CURRICULUM_ROOT`, and the app must be able to write to it).
+
+Uploading, replacing or deleting a file rebuilds the index of that file's course
+only, straight away, in the server process that handled the request and before
+the page returns, so the upload or delete takes as long as the rebuild (seconds
+for a pilot-sized curriculum, about 40 seconds for the full textbook). Chats
+already running in that process use the new index as soon as it is ready. If the
+server runs several processes, each of the others picks the change up when a chat
+starts (or on its first message after a restart); until then it keeps answering
+from the previous index. If the rebuild fails, the page says so and the index is
+rebuilt the next time a chat in that course starts. Deleting a course (or a school
+and so its courses) deletes the course's index files; deleting a section or a
+teacher's account rebuilds the course's index if the section had files. Deleted
+documents stop being retrievable once the index is rebuilt and stay gone across
+restarts — there is no cached copy to clear by hand.
+
+Switching a baseline file on or off for a section rebuilds nothing: it takes
+effect on the section's next chat message.
+
+Files directly in `CURRICULUM_ROOT`, outside the course folders, are no longer
+searched. The old single index (`curriculum.faiss` and `curriculum_docs.json`
+beside `rag.py`, or wherever `RAG_INDEX_PATH` pointed) is no longer used and can
+be deleted. Indexes written by an older version are rebuilt automatically.
 
 ### Libraries and storage
 
@@ -127,9 +147,9 @@ confirmation page says how many files that is.
 - Uploading a file whose name already exists in the same library is refused unless "Replace a file with the same name" is ticked.
 - Uploading a file whose contents are identical to a file already in scope is refused, naming that file: a section's file may not repeat a baseline file of the course or another file of the section, and a baseline file may not repeat another baseline file.
 
-Search still covers every library: the tutor's search index is built from the
-whole `CURRICULUM_ROOT` until per-class search lands, so a file switched off for a
-section is still retrievable for now.
+A chat searches one class's files: the course's baseline files the section has
+not switched off, plus the section's own. Another section's files, and other
+courses' files, are never searched.
 
 ## Student Monitoring
 

@@ -11,7 +11,7 @@ import shutil
 import tempfile
 from datetime import timedelta
 from io import StringIO
-from unittest import mock, skipIf
+from unittest import skipIf
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -20,8 +20,6 @@ from django.core.management.base import CommandError
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
-
-import rag
 
 from ..models import (
     AdminProfile, Chat as DBChat, CurriculumFile, Enrollment, School, SchoolAdminProfile, Section, Session,
@@ -117,13 +115,6 @@ class UploadStillWorksTests(MasteryPilotTestCase):
         self.tmp = tempfile.mkdtemp(prefix="limits-curriculum-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.course = self.make_course(self.make_school("Limits School"), "Limits Course")
-
-        rag.default_index.invalidate = lambda: None
-        self.addCleanup(rag.default_index.__dict__.pop, "invalidate", None)
-        # An upload rebuilds the index; there is no embedder in the test run.
-        patcher = mock.patch.object(rag, "ensure_curriculum_loaded")
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
         self.client.force_login(self.make_admin("limits_admin"))
 

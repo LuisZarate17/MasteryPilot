@@ -15,12 +15,8 @@ Structure
 ``RagIndex`` owns everything stateful: the loaded documents, the FAISS index,
 the embedder, and where those are persisted. ``default_index`` is the single
 instance the application uses, and the module-level functions are thin wrappers
-around it so existing callers (languagemodel.py) need no changes.
-
-The reason for the class is that one corpus per process is a ceiling. Serving a
-second curriculum — a different district, a different teacher — is now an
-instantiation rather than a rewrite. Nothing in the codebase asks for that
-today, so nothing here builds it; this only removes the obstacle.
+around it so the eval commands and tests need no changes. The application
+itself searches per-course indexes, handed out by ``course_index``.
 
 Pure functions stay at module level, because they hold no state and belong to
 no particular index: ``chunk_text``, ``_rel_source``, ``build_rag_system_message``.
@@ -37,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 # Bumped when the sidecar's shape changes. An unrecognised version is treated
 # as unusable, which means "rebuild", not "crash".
-SIDECAR_VERSION = 2
+SIDECAR_VERSION = 3
 
 # ── Tuneable constants ────────────────────────────────────────────────────────
 # all-MiniLM-L6-v2 truncates at 256 word-pieces, roughly 1000 characters of
@@ -634,6 +630,23 @@ def reciprocal_rank_fusion(rankings, k=RRF_K):
     return sorted(fused.items(), key=lambda pair: (-pair[1], pair[0]))
 
 
+def display_source(chunk):
+    """The label shown to the model: the file's name, not the folders around it.
+
+    The folders (baseline/, sections/<id>/) mean nothing to a student. A chunk's
+    ``file`` is its path relative to the index root with "/" separators; its
+    ``source`` is that same path (platform separators) plus an optional
+    "/<title>" suffix. The two agree in length up to the suffix, so the
+    directory prefix is cut by length and works for "/" and "\\" alike. JSON
+    titles survive. A chunk with no ``file`` shows its source as stored.
+    """
+    source = chunk["source"]
+    file = chunk.get("file")
+    if not file:
+        return source
+    return source[len(file) - len(file.rsplit("/", 1)[-1]):]
+
+
 def build_rag_system_message(chunks):
     """Format retrieved chunks as a system-message string with source attribution."""
     if not chunks:
@@ -645,7 +658,7 @@ def build_rag_system_message(chunks):
         if key in seen:
             continue
         seen.add(key)
-        lines.append(f"\n[Source: {c['source']}, chunk {c['chunk_idx']}]")
+        lines.append(f"\n[Source: {display_source(c)}, chunk {c['chunk_idx']}]")
         lines.append(c["text"])
     return "\n".join(lines)
 
@@ -678,7 +691,8 @@ class RagIndex:
         self.index_path = index_path
         self.docs_path = docs_path or sidecar_path_for(index_path)
 
-        self.documents = []   # list of {"text": str, "source": str, "chunk_idx": int}
+        # list of {"text": str, "source": str, "chunk_idx": int, "file": str}
+        self.documents = []
 
         # Built on first use rather than at construction — see the module docstring.
         self.embedder = None
@@ -804,6 +818,10 @@ class RagIndex:
         import faiss
 
         payload = self._sidecar_payload(manifest if manifest is not None else {})
+        # A per-course index lives in a directory nobody has had to create yet.
+        folder = os.path.dirname(self.index_path)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
         # An empty corpus has no vectors to write, and building an index for it
         # would mean downloading a model to describe nothing.
         if self.index is not None:
@@ -883,6 +901,11 @@ class RagIndex:
         manifest = {}
         for root, _dirs, files in os.walk(curriculum_path):
             for fname in files:
+                # Dotfiles are never indexed. The library writes uploads to a
+                # ".upload-*.part" file first, and counting one would make the
+                # corpus look changed to every other process while it exists.
+                if fname.startswith("."):
+                    continue
                 full = os.path.join(root, fname)
                 try:
                     stat = os.stat(full)
@@ -998,6 +1021,15 @@ class RagIndex:
             logger.info("Curriculum changed or unindexed - rebuilding from %s", curriculum_path)
             self._rebuild(curriculum_path, current)
 
+    def is_loaded(self):
+        """True once this process holds a corpus for this index.
+
+        A rebuild in progress still counts: the previous corpus keeps being
+        served until the new one is swapped in. False at first use, and again
+        after a rebuild failed and left nothing.
+        """
+        return self._loaded_manifest is not None or bool(self.documents)
+
     def invalidate(self):
         """Forget what is loaded, so the next load re-reads the corpus.
 
@@ -1090,35 +1122,48 @@ class RagIndex:
             self._bm25 = BM25(self.documents)
         return self._bm25
 
-    def dense_candidates(self, query, limit, min_score=MIN_SCORE):
+    def dense_candidates(self, query, limit, min_score=MIN_SCORE, allowed_files=None):
         """Every cosine neighbour that clears the floor, best first.
 
         Returns [(document index, similarity)]. This is the floored list
         before any relative pruning, because retrieve needs both views of it:
         the pruned list for ranking, and the full set of passages that cleared
         the floor, which is what the sparse leg is allowed to draw from.
+
+        With *allowed_files*, every vector is searched and chunks from other
+        files are dropped before the limit and the floor are applied. Filtering
+        after a search of *limit* would let strong passages from files the
+        caller may not use crowd the allowed ones out of the candidate pool.
         """
         import faiss
 
         query_vec = self.get_embedder().encode([query], convert_to_numpy=True).astype("float32")
         faiss.normalize_L2(query_vec)
-        k = min(limit, len(self.documents))
+        if allowed_files is None:
+            k = min(limit, len(self.documents))
+        else:
+            k = len(self.documents)
         scores, indices = self.get_index().search(query_vec, k)
 
-        found = []
+        ranked = []
         for score, index in zip(scores[0], indices[0]):
             if index < 0:          # FAISS pads short result sets with -1
                 continue
-            if float(score) >= min_score:
-                found.append((int(index), float(score)))
+            if allowed_files is not None and (
+                self.documents[int(index)].get("file") not in allowed_files
+            ):
+                continue
+            ranked.append((int(index), float(score)))
+        if allowed_files is not None:
+            ranked = ranked[:limit]
 
-        return found
+        return [(index, score) for index, score in ranked if score >= min_score]
 
     def dense_search(self, query, limit, min_score=MIN_SCORE):
         """Cosine nearest neighbours. Returns [(document index, similarity)]."""
         return prune_to_best(self.dense_candidates(query, limit, min_score), RELATIVE_CUTOFF)
 
-    def retrieve(self, query, top_k=TOP_K, min_score=MIN_SCORE):
+    def retrieve(self, query, top_k=TOP_K, min_score=MIN_SCORE, allowed_files=None):
         """
         Return chunk dicts relevant to *query*, best first, each with a score.
 
@@ -1142,19 +1187,33 @@ class RagIndex:
         The `score` on each chunk is the fused rank value (roughly 0.016 to
         0.033), not a similarity. It orders results and nothing else, so
         nothing downstream should compare it with MIN_SCORE.
+
+        *allowed_files* limits the search to chunks from those files (paths
+        relative to the index root, "/" separators); None searches everything.
+        The restriction is applied before the candidate limit and the floor,
+        so a passage from a file the caller may not use can neither be
+        returned nor take a slot from one it may. An empty collection returns
+        nothing without embedding the query.
         """
+        if allowed_files is not None:
+            allowed_files = frozenset(allowed_files)
+            if not allowed_files:
+                return []
         # Held for the whole search so documents, vectors and term statistics
         # all come from one corpus. A rebuild only takes this lock to swap.
         with self._swap_lock:
-            return self._retrieve_locked(query, top_k, min_score)
+            return self._retrieve_locked(query, top_k, min_score, allowed_files)
 
-    def _retrieve_locked(self, query, top_k, min_score):
+    def _retrieve_locked(self, query, top_k, min_score, allowed_files=None):
         if not self.documents:
             return []
 
         pool = max(top_k * CANDIDATE_MULTIPLIER, MIN_CANDIDATES)
 
-        floored = self.dense_candidates(query, pool, min_score)
+        if allowed_files is None:
+            floored = self.dense_candidates(query, pool, min_score)
+        else:
+            floored = self.dense_candidates(query, pool, min_score, allowed_files)
         if not floored:
             # The dense leg decides *whether* the corpus has an answer; the two
             # legs together decide *which* passages. Sparse matching cannot make
@@ -1173,11 +1232,15 @@ class RagIndex:
         # strong keyword match, which is the point of having a sparse leg.
         cleared = {index for index, _ in floored}
         dense = prune_to_best(floored, RELATIVE_CUTOFF)
+        # With a file restriction the sparse list is read in full before it is
+        # cut to the pool: passages from other files rank in it too, and a
+        # short list taken first could be entirely theirs.
+        sparse_limit = pool if allowed_files is None else len(self.documents)
         sparse = [
             (index, score)
-            for index, score in self.get_bm25().search(query, pool)
+            for index, score in self.get_bm25().search(query, sparse_limit)
             if index in cleared
-        ]
+        ][:pool]
 
         fused = reciprocal_rank_fusion(
             [[index for index, _ in dense], [index for index, _ in sparse]]
@@ -1219,6 +1282,8 @@ class RagIndex:
         # Sorted for determinism: os.listdir order is not guaranteed, and the
         # order files are read decides the order chunks sit in the index.
         for filename in sorted(os.listdir(folder_path)):
+            if filename.startswith("."):
+                continue
             extension = os.path.splitext(filename)[1].lower()
             if extensions is not None and extension not in extensions:
                 continue
@@ -1234,6 +1299,11 @@ class RagIndex:
             try:
                 pieces = extract(filepath)
                 label = _rel_source(filepath, root)
+                # The file's path under the index root, "/" on every platform
+                # (a file name cannot contain a backslash, so a backslash here is
+                # always a Windows separator), so a caller can say which files a
+                # search may draw from.
+                file_key = label.replace("\\", "/")
                 report_thin_extraction(filepath, pieces)
                 # Numbering continues per source label, so a markdown file's
                 # sections stay distinguishable while a JSON file's records —
@@ -1244,6 +1314,8 @@ class RagIndex:
                         continue
                     source = label + suffix
                     chunks = chunk_text(text, source, prefix, next_idx.get(source, 0))
+                    for chunk in chunks:
+                        chunk["file"] = file_key
                     next_idx[source] = next_idx.get(source, 0) + len(chunks)
                     self.add_documents(chunks)
             except Exception as exc:
@@ -1288,6 +1360,48 @@ class RagIndex:
 default_index = RagIndex()
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Per-course indexes
+#
+# One RagIndex per key (the application uses the course id), each over its own
+# folder and persisted under *index_dir*, which must not sit inside any indexed
+# folder. A process keeps them in memory until it restarts or the course is
+# dropped.
+# ─────────────────────────────────────────────────────────────────────────────
+
+_COURSE_INDEXES = {}
+_COURSE_INDEXES_LOCK = threading.Lock()
+
+
+def _course_index_path(key, index_dir):
+    return os.path.join(index_dir, f"course_{key}.faiss")
+
+
+def course_index(key, curriculum_path, index_dir):
+    """The shared RagIndex for *key*, created on first use."""
+    with _COURSE_INDEXES_LOCK:
+        index = _COURSE_INDEXES.get(key)
+        if index is None:
+            index = RagIndex(
+                curriculum_path=curriculum_path,
+                index_path=_course_index_path(key, index_dir),
+            )
+            _COURSE_INDEXES[key] = index
+        return index
+
+
+def drop_course_index(key, index_dir):
+    """Forget the index for *key* and delete its files. Missing files are fine."""
+    with _COURSE_INDEXES_LOCK:
+        index = _COURSE_INDEXES.pop(key, None)
+    index_path = _course_index_path(key, index_dir)
+    for path in (index_path, sidecar_path_for(index_path)):
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+
+
 def get_embedder():
     return default_index.get_embedder()
 
@@ -1328,8 +1442,10 @@ def ensure_curriculum_loaded(curriculum_path=None):
     return default_index.ensure_curriculum_loaded(curriculum_path)
 
 
-def retrieve(query, top_k=TOP_K, min_score=MIN_SCORE):
-    return default_index.retrieve(query, top_k=top_k, min_score=min_score)
+def retrieve(query, top_k=TOP_K, min_score=MIN_SCORE, allowed_files=None):
+    return default_index.retrieve(
+        query, top_k=top_k, min_score=min_score, allowed_files=allowed_files
+    )
 
 
 def load_txt_files(folder_path, curriculum_root=None):

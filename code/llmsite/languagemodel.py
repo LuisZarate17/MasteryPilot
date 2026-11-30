@@ -24,10 +24,9 @@ logger = logging.getLogger(__name__)
 # they take turns.
 _GENERATE_LOCK = threading.Lock()
 
-# The curriculum directory is settings.CURRICULUM_ROOT, read lazily in
-# load_curriculum. It used to be a module constant pointing one level deeper
-# (llmsite/curriculum), which no code ever wrote to — teacher uploads land in
-# settings.CURRICULUM_ROOT, so nothing uploaded was ever retrievable by RAG.
+# Retrieval is scoped to one class. The caller passes a scope (the course's
+# folder, where its index is kept and which of its files this class may use);
+# without one the tutor answers from its own knowledge and searches nothing.
 
 # Hard upper bound, actual limit is determined by tokenizer.model_max_length
 MAX_CONTEXT_TOKENS = 32768
@@ -604,14 +603,14 @@ class Adapter:
         model.eval()
         return model, tokenizer
 
-    def load_curriculum(self):
-        """Index the curriculum for RAG. Uses the disk cache when still fresh."""
-        from django.conf import settings
-        from rag import ensure_curriculum_loaded
+    def load_curriculum(self, scope):
+        """Index the scope's course for RAG. Uses the disk cache when still fresh."""
+        from rag import course_index
 
-        curriculum_path = str(settings.CURRICULUM_ROOT)
-        logger.info("Loading curriculum from %s", curriculum_path)
-        ensure_curriculum_loaded(curriculum_path)
+        logger.info("Loading curriculum from %s", scope.folder)
+        course_index(scope.course_id, scope.folder, scope.index_dir).ensure_curriculum_loaded(
+            scope.folder
+        )
 
     def _apply_template(self, tokenizer, messages) -> str:
         kwargs = {}
@@ -665,16 +664,22 @@ class Adapter:
         assistant_ids = outputs[0][prompt_len:]
         return self._clean(tokenizer.decode(assistant_ids, skip_special_tokens=True))
 
-    def start_chat(self, model, tokenizer, student_name, student_school, student_grade, student_classes):
-        """Open a session. Returns (assistant_text, messages)."""
+    def start_chat(self, model, tokenizer, student_name, student_school, student_grade,
+                   student_classes, scope=None):
+        """Open a session. Returns (assistant_text, messages).
+
+        *scope* names the class's course and which of its files may be searched
+        (see tutor/library.py); None means no curriculum search.
+        """
         logger.info("Chat started")
 
         # Retrieval is an aid, not a precondition: a curriculum that fails to
         # load must not stop a student being tutored.
-        try:
-            self.load_curriculum()
-        except Exception:
-            logger.exception("Curriculum failed to load; continuing without retrieval")
+        if scope is not None:
+            try:
+                self.load_curriculum(scope)
+            except Exception:
+                logger.exception("Curriculum failed to load; continuing without retrieval")
 
         messages = [
             {"role": "system", "content": TUTOR_SYSTEM_PROMPT},
@@ -694,16 +699,17 @@ class Adapter:
         return assistant_text, messages
 
     def send_message(self, model, tokenizer, messages, new_message, ledger=None,
-                     waiting_on=None, quiz_result=None):
+                     waiting_on=None, quiz_result=None, scope=None):
         """Answer one student message. Returns (assistant_text, messages).
 
         *ledger* is the steps already taught in this session, *waiting_on*
         the question the tutor last asked and has not had answered, and
         *quiz_result* a summary of the quiz the student has just submitted (see
         build_ledger_message). All optional: callers without them behave
-        exactly as before.
+        exactly as before. *scope* limits the curriculum search to one class's
+        files; without one, or with no files allowed, nothing is searched.
         """
-        from rag import build_rag_system_message, build_retrieval_query, retrieve
+        from rag import build_rag_system_message, build_retrieval_query, course_index
 
         logger.debug("Student message received (%s chars)", len(new_message or ""))
 
@@ -715,9 +721,19 @@ class Adapter:
         # added only to the copy handed to the model.
         messages.append({"role": "user", "content": new_message})
 
-        logger.debug("Retrieving curriculum context")
+        context_text = ""
         try:
-            context_text = build_rag_system_message(retrieve(query))
+            if scope is not None and scope.allowed_files:
+                logger.debug("Retrieving curriculum context")
+                index = course_index(scope.course_id, scope.folder, scope.index_dir)
+                # Only the first message after a restart loads it. Re-checking
+                # the folder every message would queue each student behind a
+                # teacher's rebuild; start_chat does the full check.
+                if not index.is_loaded():
+                    index.ensure_curriculum_loaded(scope.folder)
+                context_text = build_rag_system_message(
+                    index.retrieve(query, allowed_files=scope.allowed_files)
+                )
         except Exception:
             # An index that failed to load (or an embedder that cannot start)
             # would otherwise fail every message; answer without context.

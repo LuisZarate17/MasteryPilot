@@ -355,3 +355,36 @@ class ScoreSeparationTests(SimpleTestCase):
             f"FIXTURE_MIN_SCORE={FIXTURE_MIN_SCORE} admits {best_query!r}, which "
             f"scored {best_score:.4f} and has no answer in this corpus",
         )
+
+
+@unittest.skipUnless(HAS_RAG_STACK, SKIP_REASON)
+class FileRestrictionTests(SimpleTestCase):
+    """allowed_files over real vectors: a file left out is never returned.
+
+    A class's chat may only draw on that class's files. The best-matching file
+    for a question is excluded here, which is the case a filter applied after
+    the vector search would get wrong.
+    """
+
+    QUERY = "how do plants convert sunlight into food"
+
+    def test_the_best_matching_file_is_not_returned_when_it_is_not_allowed(self):
+        with isolated_index(EVAL_CORPUS) as index:
+            unrestricted = _retrieve(index, self.QUERY)
+            self.assertIn("photosynthesis.txt", {h["file"] for h in unrestricted})
+
+            hits = _retrieve(index, self.QUERY, allowed_files={"fractions.txt"})
+
+        self.assertNotIn("photosynthesis.txt", {h["file"] for h in hits})
+        self.assertTrue({h["file"] for h in hits} <= {"fractions.txt"})
+
+    def test_the_allowed_file_is_returned(self):
+        with isolated_index(EVAL_CORPUS) as index:
+            hits = _retrieve(index, self.QUERY, allowed_files={"photosynthesis.txt"})
+
+        self.assertTrue(hits, "the allowed file answers the question and came back empty")
+        self.assertEqual({h["file"] for h in hits}, {"photosynthesis.txt"})
+
+    def test_an_empty_set_returns_nothing(self):
+        with isolated_index(EVAL_CORPUS) as index:
+            self.assertEqual(_retrieve(index, self.QUERY, allowed_files=set()), [])

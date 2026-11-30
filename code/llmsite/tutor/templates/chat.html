@@ -11,6 +11,16 @@
       <h3 class="font-semibold">Sessions</h3>
       <button id="newSession" class="text-sm text-brand-600 hover:underline">New</button>
     </div>
+    {% if sections|length > 1 %}
+    <div class="mb-3">
+      <label for="sessionSection" class="block text-xs font-medium text-gray-600 mb-1">Class</label>
+      <select id="sessionSection" class="w-full rounded-lg border px-2 py-1 text-sm">
+        {% for section in sections %}
+        <option value="{{ section.id }}">{{ section.course.name }} — {{ section.teacher }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endif %}
     <ul id="sessionList" class="space-y-2 text-sm">
       <!-- Real sessions will be inserted here by JS -->
     </ul>
@@ -30,6 +40,8 @@
         </button>
       </div>
     </div>
+
+    <div id="curriculumNotice" role="status" class="hidden mx-5 mt-4 rounded-xl bg-amber-50 border border-amber-200 px-4 py-2 text-sm text-amber-900"></div>
 
     <div id="chatLog" role="log" aria-live="polite" aria-label="Conversation" class="flex-1 overflow-y-auto p-5 space-y-4">
       <div class="flex gap-3">
@@ -97,6 +109,8 @@
   const chatForm = document.getElementById("chatForm");
   const chatInput = document.getElementById("chatInput");
   const chatLog = document.getElementById("chatLog");
+  const curriculumNotice = document.getElementById("curriculumNotice");
+  const sessionSection = document.getElementById("sessionSection");
   const typingAlertDiv = document.getElementById("typing-alert-div");
   const initialChat = document.getElementById("initial-chat");
   const quizCard = document.getElementById("quizCard");
@@ -701,6 +715,13 @@
     });
   }
 
+  // Shows the server's note about the open chat's curriculum, or hides it.
+  // textContent, never innerHTML: the text is not ours to trust as markup.
+  function showCurriculumNotice(text) {
+    curriculumNotice.textContent = text || "";
+    curriculumNotice.classList.toggle("hidden", !text);
+  }
+
   // --- New Session button ---
   document.getElementById("newSession").addEventListener("click", async () => {
     try {
@@ -711,7 +732,9 @@
           "X-CSRFToken": csrftoken
         },
         credentials: "same-origin",
-        body: JSON.stringify({})
+        body: JSON.stringify(
+          sessionSection ? { section_id: parseInt(sessionSection.value, 10) } : {}
+        )
       });
       if (!res.ok) {
         // The server explains itself in JSON ({"error": ...}); show that rather
@@ -729,6 +752,7 @@
       const li = renderSessionListItem({ id: data.id, title: data.title });
       document.getElementById("sessionList").prepend(li);
       markActiveSession(data.id);
+      showCurriculumNotice(data.curriculum_notice);
 
       chatLog.innerHTML = "";
       const initial = data.model_text || `Session created: ${data.title}`;
@@ -837,6 +861,7 @@
       }
       const data = await res.json();
       quizAttempts = Array.isArray(data.quiz_attempts) ? data.quiz_attempts : [];
+      showCurriculumNotice(data.curriculum_notice);
 
       if (data.messages && data.messages.length > 0) {
         data.messages.forEach(msg => {
@@ -871,6 +896,7 @@
       }
 
       const initData = await initRes.json();
+      showCurriculumNotice(initData.curriculum_notice);
       appendMessage("model", initData.model_text || "(no text)");
     } catch (err) {
       appendNotice(describeNetworkError(err));
