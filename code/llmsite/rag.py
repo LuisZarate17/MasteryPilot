@@ -98,6 +98,9 @@ FOLLOW_UP_WORDS = frozenset({
     "it", "its", "that", "this", "these", "those", "they", "them", "their",
     "one", "ones", "again", "another", "else", "example", "examples", "same",
     "more", "next", "previous",
+    # Not following what was just said: "I don't understand" is 4 tokens with
+    # no other referring word, and it is what a lost student types most.
+    "understand", "confused",
 })
 # Above this many chunks, swap exact search for approximate IVF. Raised from
 # 1000: at that size nlist = min(100, n // 10) gave 100 centroids over 1000

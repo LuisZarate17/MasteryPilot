@@ -28,7 +28,9 @@ EVAL_QUERIES = os.path.join(EVAL_DIR, "queries.json")
 # The cosine floor for THIS fixture only. Not a second opinion about
 # rag.MIN_SCORE — a different corpus with a different score distribution.
 #
-# Measured with all-MiniLM-L6-v2 over the labelled query set:
+# Measured with all-MiniLM-L6-v2 over the labelled set's standalone questions
+# (follow-ups carry their meaning in the earlier turn, so they say nothing
+# about the floor):
 #
 #     corpus                     in-corpus min   off-topic max
 #     OpenStax, 5,125 chunks            0.4564          0.4058

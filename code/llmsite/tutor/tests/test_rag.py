@@ -1666,6 +1666,14 @@ class RetrievalQueryTests(RagTestCase):
 
                 self.assertEqual(query, f"about the discriminant {message}")
 
+    def test_saying_you_are_lost_gets_the_context(self):
+        for message in ("I don't understand", "I still do not understand",
+                        "I am so confused"):
+            with self.subTest(message=message):
+                query = rag.build_retrieval_query(message, ["about the discriminant"])
+
+                self.assertEqual(query, f"about the discriminant {message}")
+
     def test_a_standalone_question_is_searched_alone(self):
         previous = ["how do I find the discriminant"]
 
