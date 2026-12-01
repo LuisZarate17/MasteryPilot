@@ -1622,10 +1622,10 @@ class RetrievalQueryTests(RagTestCase):
         self.assertIn("discriminant", query)
 
     def test_context_is_bounded_so_a_real_question_still_dominates(self):
-        """A standalone question must not be diluted by an earlier topic."""
-        query = rag.build_retrieval_query("what is the Calvin cycle", ["x" * 5000])
+        """Context joined to a follow-up stays within the character bound."""
+        query = rag.build_retrieval_query("explain that again", ["x" * 5000])
 
-        self.assertLessEqual(len(query) - len("what is the Calvin cycle"), rag.CONTEXT_CHARS + 1)
+        self.assertLessEqual(len(query) - len("explain that again"), rag.CONTEXT_CHARS + 1)
 
     def test_the_tail_of_long_context_is_kept(self):
         """The most recent context is the most relevant."""
@@ -1641,6 +1641,66 @@ class RetrievalQueryTests(RagTestCase):
 
     def test_no_history_and_no_message_is_empty(self):
         self.assertEqual(rag.build_retrieval_query("", []), "")
+
+    def test_short_messages_gain_the_context(self):
+        for message in ("why?", "explain that again", "and then"):
+            with self.subTest(message=message):
+                query = rag.build_retrieval_query(message, ["about the discriminant"])
+
+                self.assertEqual(query, f"about the discriminant {message}")
+
+    def test_three_tokens_get_the_context_and_four_are_searched_alone(self):
+        previous = ["about the discriminant"]
+
+        three = rag.build_retrieval_query("what about night", previous)
+        four = rag.build_retrieval_query("what about at night", previous)
+
+        self.assertEqual(three, "about the discriminant what about night")
+        self.assertEqual(four, "what about at night")
+
+    def test_a_referring_word_anywhere_gets_the_context(self):
+        for message in ("Can you show me an EXAMPLE?", "I don't get it",
+                        "What is the next step in solving this problem"):
+            with self.subTest(message=message):
+                query = rag.build_retrieval_query(message, ["about the discriminant"])
+
+                self.assertEqual(query, f"about the discriminant {message}")
+
+    def test_a_standalone_question_is_searched_alone(self):
+        previous = ["how do I find the discriminant"]
+
+        for message in ("what is the capital of France", "what do stomata do"):
+            with self.subTest(message=message):
+                self.assertEqual(rag.build_retrieval_query(message, previous), message)
+
+    def test_a_standalone_message_is_stripped(self):
+        self.assertEqual(
+            rag.build_retrieval_query("  what is the capital of France \n", ["about fractions"]),
+            "what is the capital of France",
+        )
+
+    def test_a_follow_up_keeps_only_the_last_turns_and_characters(self):
+        previous = ["about photosynthesis", "y" * 150, "z" * 150]
+
+        query = rag.build_retrieval_query("why?", previous)
+
+        self.assertNotIn("photosynthesis", query)
+        self.assertEqual(query, (("y" * 150) + " " + ("z" * 150))[-rag.CONTEXT_CHARS:] + " why?")
+
+    def test_leans_on_earlier_turns(self):
+        for message in ("", "   ", "why?", "and the second one?", "what is that",
+                        "Explain THESE"):
+            with self.subTest(message=message):
+                self.assertTrue(rag.leans_on_earlier_turns(message))
+        self.assertFalse(rag.leans_on_earlier_turns("what is the capital of France and why"))
+
+    def test_leans_on_earlier_turns_counts_tokens_not_words(self):
+        # "don't" is two tokens ("don", "t"), so the first is three tokens and
+        # the second is five, with no referring word.
+        self.assertTrue(rag.leans_on_earlier_turns("I don't"))
+        self.assertFalse(rag.leans_on_earlier_turns("why don't plants sleep"))
+        self.assertFalse(rag.leans_on_earlier_turns("what is a fraction"))
+        self.assertTrue(rag.leans_on_earlier_turns(None))
 
 
 class PruneToBestTests(RagTestCase):

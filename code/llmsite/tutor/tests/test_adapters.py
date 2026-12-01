@@ -800,6 +800,19 @@ class RetrievalQueryWiringTests(SimpleTestCase):
         self.assertIn("discriminant", query)
         self.assertIn("why?", query)
 
+    def test_a_self_contained_question_is_retrieved_on_its_own(self):
+        messages = [
+            {"role": "system", "content": "SYSTEM"},
+            {"role": "user", "content": "BOOTSTRAP"},
+            {"role": "assistant", "content": "Hello!"},
+            {"role": "user", "content": "what is the discriminant"},
+            {"role": "assistant", "content": "It tells you ..."},
+        ]
+
+        query = self.send(messages, "what is the capital of France")
+
+        self.assertEqual(query, "what is the capital of France")
+
     def test_the_bootstrap_prompt_never_reaches_the_query(self):
         messages = [
             {"role": "system", "content": "SYSTEM"},
