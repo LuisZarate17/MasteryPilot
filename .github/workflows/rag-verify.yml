@@ -99,9 +99,11 @@ jobs:
       #
       # The floors make a quality drop turn the run red instead of only
       # changing a number in the artifact. They sit just under the measured
-      # baseline at top_k 5 (hit rate 1.000, MRR 0.975, rejection 1.000 on 20
-      # answerable and 3 off-topic queries): hit rate allows two misses, and
-      # every off-topic query must still get no passages. A manual run with a
+      # baseline at top_k 5 (hit rate 0.963, MRR 0.926, rejection 1.000 on 27
+      # answerable queries and 7 that should get nothing, 11 of them asked after
+      # an earlier message): hit rate allows two misses, one of them the known
+      # follow-up miss "what about at night", and every query that should get
+      # nothing must still get no passages. A manual run with a
       # smaller top_k can fall below them.
       - name: Score retrieval quality
         working-directory: code/llmsite

@@ -89,6 +89,19 @@ RELATIVE_CUTOFF = 0.6   # keep dense hits scoring at least this fraction of the 
 # retrieved against what is being discussed rather than against three words.
 CONTEXT_TURNS = 2
 CONTEXT_CHARS = 200
+# Earlier messages join the query only when the new one leans on them: it is
+# this short, or it contains a word that points back at something already said.
+# Anything longer and self-contained is searched alone (see
+# build_retrieval_query for why).
+FOLLOW_UP_MAX_TOKENS = 3
+FOLLOW_UP_WORDS = frozenset({
+    "it", "its", "that", "this", "these", "those", "they", "them", "their",
+    "one", "ones", "again", "another", "else", "example", "examples", "same",
+    "more", "next", "previous",
+    # Not following what was just said: "I don't understand" is 4 tokens with
+    # no other referring word, and it is what a lost student types most.
+    "understand", "confused",
+})
 # Above this many chunks, swap exact search for approximate IVF. Raised from
 # 1000: at that size nlist = min(100, n // 10) gave 100 centroids over 1000
 # vectors, about 10 training points each, far below what FAISS wants — it warns
@@ -552,6 +565,19 @@ class BM25:
         return ranked[:limit]
 
 
+def leans_on_earlier_turns(message):
+    """True when *message* only makes sense alongside what came before.
+
+    A deliberately simple test of form: at most FOLLOW_UP_MAX_TOKENS tokens, or
+    any token that is one of FOLLOW_UP_WORDS. An empty message has no tokens and
+    so counts, which keeps returning the context for it.
+    """
+    tokens = tokenize(message or "")
+    return len(tokens) <= FOLLOW_UP_MAX_TOKENS or any(
+        token in FOLLOW_UP_WORDS for token in tokens
+    )
+
+
 def build_retrieval_query(message, previous_turns=(), turns=CONTEXT_TURNS,
                           max_chars=CONTEXT_CHARS):
     """Compose the text to embed for retrieval, given what came before.
@@ -563,11 +589,19 @@ def build_retrieval_query(message, previous_turns=(), turns=CONTEXT_TURNS,
     near. In a multi-turn tutor that is the most-travelled path in the product,
     so it was also the largest single gap in retrieval quality.
 
-    Recent turns are prepended and bounded rather than blended. The bound is
-    what keeps a well-formed standalone question from being diluted by an
-    earlier topic: a couple of hundred characters of context against a full
-    question leaves the question dominant, while "why?" gets almost all its
-    meaning from the context, which is exactly the intended asymmetry.
+    Recent turns are prepended and bounded rather than blended, and only when
+    the message leans on them (see leans_on_earlier_turns). A self-contained
+    message is searched alone: an earlier on-topic turn must not carry an
+    off-topic question ("what is the capital of France") past the relevance
+    floor, and a student who switches topic should not get the new question
+    blended with the old one. The bound keeps the context from swamping a
+    follow-up that does lean on it: a couple of hundred characters against a
+    short message leaves the message in the mix, while "why?" gets almost all
+    its meaning from the context, which is exactly the intended asymmetry.
+
+    The rule is a deliberately simple test of form, with known misses: "what
+    about at night" is 4 tokens with no referring word, so it is searched alone
+    even though it is a follow-up.
 
     *previous_turns* is what the student actually typed, oldest first, without
     the current message. Deciding which turns those are belongs to the caller —
@@ -575,7 +609,7 @@ def build_retrieval_query(message, previous_turns=(), turns=CONTEXT_TURNS,
     """
     message = (message or "").strip()
     recent = [turn.strip() for turn in previous_turns if turn and turn.strip()][-turns:]
-    if not recent:
+    if not recent or not leans_on_earlier_turns(message):
         return message
 
     context = " ".join(recent)

@@ -314,9 +314,16 @@ class ScoreSeparationTests(SimpleTestCase):
     """
 
     def _bands(self, index):
-        """Top dense cosine per query, split by whether an answer exists."""
+        """Top dense cosine per query, split by whether an answer exists.
+
+        Standalone questions only. A follow-up such as "why?" has its answer in
+        the earlier turn, so its bare text says nothing about the floor; how
+        earlier turns are used is what rag_eval's multi-turn kinds measure.
+        """
         in_corpus, off_topic = [], []
         for spec in load_query_set():
+            if spec.get("previous"):
+                continue
             found = index.dense_search(spec["query"], 20, min_score=0.0)
             top = found[0][1] if found else 0.0
             (in_corpus if spec.get("relevant") else off_topic).append((top, spec["query"]))

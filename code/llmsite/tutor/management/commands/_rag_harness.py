@@ -28,7 +28,9 @@ EVAL_QUERIES = os.path.join(EVAL_DIR, "queries.json")
 # The cosine floor for THIS fixture only. Not a second opinion about
 # rag.MIN_SCORE — a different corpus with a different score distribution.
 #
-# Measured with all-MiniLM-L6-v2 over the labelled query set:
+# Measured with all-MiniLM-L6-v2 over the labelled set's standalone questions
+# (follow-ups carry their meaning in the earlier turn, so they say nothing
+# about the floor):
 #
 #     corpus                     in-corpus min   off-topic max
 #     OpenStax, 5,125 chunks            0.4564          0.4058
@@ -142,11 +144,19 @@ def evaluate(rag_module, queries, top_k, min_score=None):
     rag.MIN_SCORE is set to, which is calibrated for a real curriculum — pass
     FIXTURE_MIN_SCORE when evaluating the checked-in fixture, or every metric
     reports on a floor the corpus cannot clear.
+
+    A spec may carry "previous", the student's earlier messages oldest first.
+    The search text is then composed exactly as the application composes it, so
+    a follow-up is measured the way it is served.
     """
+    import rag
+
     kwargs = {} if min_score is None else {"min_score": min_score}
     rows = []
     for spec in queries:
-        hits = rag_module.retrieve(spec["query"], top_k=top_k, **kwargs)
+        previous = list(spec.get("previous") or [])
+        query_text = rag.build_retrieval_query(spec["query"], previous)
+        hits = rag_module.retrieve(query_text, top_k=top_k, **kwargs)
         ranked = _sources_of(hits)
         relevant = set(spec.get("relevant") or [])
 
@@ -167,6 +177,7 @@ def evaluate(rag_module, queries, top_k, min_score=None):
 
         rows.append({
             "query": spec["query"],
+            "previous": previous,
             "kind": spec.get("kind", "unspecified"),
             "relevant": sorted(relevant),
             "retrieved": ranked,

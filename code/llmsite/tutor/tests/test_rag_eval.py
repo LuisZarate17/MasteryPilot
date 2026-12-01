@@ -32,14 +32,18 @@ from tutor.management.commands._rag_harness import (
     require_stack,
 )
 
+import rag
+
 
 class FakeRag:
     """Returns canned hits per query, standing in for a real index."""
 
     def __init__(self, responses):
         self._responses = responses
+        self.searched = []
 
     def retrieve(self, query, top_k=5):
+        self.searched.append(query)
         return self._responses.get(query, [])
 
 
@@ -219,6 +223,50 @@ class MetricTests(SimpleTestCase):
         self.assertEqual(format_metric(summary["precision@5"]), "n/a")
 
 
+class FollowUpTests(SimpleTestCase):
+    """A follow-up is searched with the text the application would build for it."""
+
+    def test_a_spec_with_previous_turns_is_searched_as_the_app_would_search_it(self):
+        previous = ["how do I solve 2x + 3 = 7", "why subtract 3"]
+        fake = FakeRag({})
+
+        evaluate(fake, [{"query": "why?", "previous": previous, "relevant": ["a.txt"]}], 5)
+
+        self.assertEqual(fake.searched, [rag.build_retrieval_query("why?", previous)])
+        self.assertNotEqual(fake.searched[0], "why?", "the earlier turns must be in the search text")
+
+    def test_a_spec_without_previous_turns_is_searched_with_the_bare_query(self):
+        fake = FakeRag({})
+
+        evaluate(fake, [
+            {"query": "no key", "relevant": ["a.txt"]},
+            {"query": "empty list", "previous": [], "relevant": ["a.txt"]},
+        ], 5)
+
+        self.assertEqual(fake.searched, ["no key", "empty list"])
+
+    def test_rows_carry_their_previous_turns(self):
+        rows, _ = evaluate(FakeRag({}), [
+            {"query": "why?", "previous": ["how do I solve 2x + 3 = 7"], "relevant": ["a.txt"]},
+            {"query": "alone", "relevant": ["a.txt"]},
+        ], 5)
+
+        self.assertEqual(rows[0]["previous"], ["how do I solve 2x + 3 = 7"])
+        self.assertEqual(rows[1]["previous"], [])
+
+    def test_the_retrieved_hits_are_scored_against_the_composed_search(self):
+        previous = ["earlier topic"]
+        composed = rag.build_retrieval_query("why?", previous)
+
+        _, summary = evaluate(
+            FakeRag({composed: [hit("a.txt")]}),
+            [{"query": "why?", "previous": previous, "relevant": ["a.txt"], "kind": "follow_up"}],
+            5,
+        )
+
+        self.assertEqual(summary["hit_rate@5"], 1.0)
+
+
 class EvaluationSetIntegrityTests(SimpleTestCase):
     """The labelled set is data, and wrong data silently miscalibrates everything."""
 
@@ -243,7 +291,8 @@ class EvaluationSetIntegrityTests(SimpleTestCase):
         self.assertTrue([s for s in self.queries if not s.get("relevant")])
 
     def test_queries_are_unique(self):
-        asked = [spec["query"] for spec in self.queries]
+        """A follow-up is identified by what came before it as well as its own text."""
+        asked = [(spec["query"], tuple(spec.get("previous") or [])) for spec in self.queries]
 
         self.assertEqual(len(asked), len(set(asked)))
 
@@ -254,6 +303,26 @@ class EvaluationSetIntegrityTests(SimpleTestCase):
         for spec in self.queries:
             with self.subTest(query=spec["query"]):
                 self.assertIn(spec["kind"], documented)
+
+
+    def test_previous_turns_are_a_non_empty_list_of_strings(self):
+        for spec in self.queries:
+            if "previous" not in spec:
+                continue
+            with self.subTest(query=spec["query"]):
+                self.assertIsInstance(spec["previous"], list)
+                self.assertTrue(spec["previous"])
+                for turn in spec["previous"]:
+                    self.assertIsInstance(turn, str)
+                    self.assertTrue(turn.strip())
+
+    def test_the_multi_turn_kinds_are_described(self):
+        with open(EVAL_QUERIES, "r", encoding="utf-8") as handle:
+            documented = json.load(handle)["kinds"]
+
+        for kind in ("follow_up", "off_topic_after", "topic_switch"):
+            with self.subTest(kind=kind):
+                self.assertTrue(documented.get(kind))
 
 
 class MissingStackTests(SimpleTestCase):
