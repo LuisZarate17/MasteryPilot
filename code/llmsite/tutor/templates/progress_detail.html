@@ -96,8 +96,8 @@
       <div>
         <div class="text-sm font-medium text-gray-500 mb-2">Last Activity</div>
         <div class="text-base text-gray-900">
-          {% if metrics.last_activity %}
-            {{ metrics.last_activity|date:"F j, Y g:i A" }}
+          {% if last_activity %}
+            {{ last_activity|date:"F j, Y g:i A" }}
           {% else %}
             No activity yet
           {% endif %}

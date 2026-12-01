@@ -4,6 +4,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
+from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_http_methods
 
 from ..models import Session, StudentProfile, StudentProgress
@@ -144,14 +145,19 @@ def progress_detail(request):
         session_history.append({
             'id': str(session.id),
             'title': session.title,
-            'created_at': session.created_at.isoformat(),
+            'created_at': session.created_at,
             'quiz_count': quiz_count,
             'quiz_average': round(session_quiz_avg, 2) if session_quiz_avg is not None else None,
         })
     
+    # metrics keeps last_activity as an ISO string because the JSON API shares
+    # it, and the template's date filter shows nothing for a string.
+    last_activity = parse_datetime(metrics['last_activity']) if metrics['last_activity'] else None
+
     context = {
         'target_user': target_user,
         'metrics': metrics,
+        'last_activity': last_activity,
         'progress': progress,
         'session_history': session_history,
         'class_rows': class_rows,
