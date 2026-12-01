@@ -10,6 +10,9 @@
       <p class="text-sm text-gray-500">{{ course.school.name }}. The course baseline and this section's own files.</p>
     </div>
     <div class="flex items-center gap-4 text-sm">
+      {% if can_try_tutor %}
+        <a href="{% url 'chat' %}?section={{ section.id }}" class="text-brand-600 hover:underline">Try this class's tutor</a>
+      {% endif %}
       {% if can_see_course %}
         <a href="{% url 'course_library' course.id %}" class="text-brand-600 hover:underline">{{ course.name }} baseline</a>
       {% endif %}

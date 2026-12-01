@@ -11,6 +11,7 @@ move fails the row change is rolled back too.
 from django.conf import settings
 from django.core.exceptions import SuspiciousFileOperation
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.text import get_valid_filename
 from dataclasses import dataclass
@@ -231,10 +232,15 @@ class SearchScope:
 
 
 def chat_sections(user):
-    """The sections *user* can chat in: the ones they are enrolled in as a student."""
+    """The sections *user* can chat in.
+
+    The ones they are enrolled in as a student, plus the ones they teach: a
+    teacher's chats are test chats, which only they see. A teacher taken off a
+    section loses it here, so session_scope gives their old chat in it no files.
+    """
     return (
         Section.objects
-        .filter(enrollments__student__user=user)
+        .filter(Q(enrollments__student__user=user) | Q(teacher__user=user))
         .select_related("course__school", "teacher__user")
         .distinct()
         .order_by("course__name", "id")

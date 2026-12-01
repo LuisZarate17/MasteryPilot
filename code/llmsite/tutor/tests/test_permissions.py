@@ -219,7 +219,9 @@ class TeacherAccessTests(MasteryPilotTestCase):
     def test_teacher_reaches_the_dashboard(self):
         self.assertEqual(self.client.get(reverse("dashboard")).status_code, 200)
 
-    def test_teacher_is_redirected_off_the_student_chat_page(self):
+    def test_teacher_with_no_class_is_redirected_off_the_chat_page(self):
+        self.client.force_login(self.make_teacher("perm_idle_teacher"))
+
         response = self.client.get(reverse("chat"))
 
         self.assertEqual(response.status_code, 302)

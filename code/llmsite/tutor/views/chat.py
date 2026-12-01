@@ -165,9 +165,11 @@ def _has_student_message(session) -> bool:
 def _student_context(user, section=None):
     """The (name, school, grade, classes) the tutor persona is built from.
 
-    Falls back to placeholders for users without a StudentProfile — staff
-    accounts and the superuser can open a session too. A chat in a *section*
-    is told about that one class rather than every class the student is in.
+    A chat in a *section* is told about that one class rather than every class
+    the student is in. A user without a StudentProfile is a teacher in a test
+    chat: they get the section's real school, no grade and that class's name,
+    which is what a student there would be told. With no section (staff
+    accounts and the superuser can open a session too) they get placeholders.
     """
     name = user.get_full_name() or user.username
     try:
@@ -183,12 +185,24 @@ def _student_context(user, section=None):
             )
         return name, school, profile.grade, classes
     except StudentProfile.DoesNotExist:
+        if section is not None:
+            return name, section.course.school.name, "Not given", section.course.name
         return (
             name,
             "George Washington High School",
             "Freshman",
             "Algebra 2, History, English",
         )
+
+
+def _refresh_progress(user):
+    """Recompute *user*'s progress numbers, if they are a student.
+
+    A teacher's test chats are not progress: without a StudentProfile there is
+    nothing to record, and calculating would create a StudentProgress row.
+    """
+    if StudentProfile.objects.filter(user=user).exists():
+        calculate_student_progress(user)
 
 
 def _current_session(request):
@@ -602,10 +616,25 @@ def _maybe_persist_quiz(session, assistant_reply_text):
 
 @login_required(login_url="login")
 def chat_page(request):
-    if is_teacher_or_admin(request.user):
+    sections = list(chat_sections(request.user))
+    # Staff chat only in a class they teach; with none there is nothing to try.
+    if is_teacher_or_admin(request.user) and not sections:
         return redirect("dashboard")
+
+    # ?section=<id> preselects one of the user's own classes. Anything else is
+    # ignored rather than reported.
+    selected_section_id = None
+    try:
+        wanted = int(request.GET.get("section"))
+    except (TypeError, ValueError):
+        wanted = None
+    if wanted is not None and any(section.id == wanted for section in sections):
+        selected_section_id = wanted
+
     return render(request, "chat.html", {
-        "sections": list(chat_sections(request.user)),
+        "sections": sections,
+        "selected_section_id": selected_section_id,
+        "is_test_chat": not StudentProfile.objects.filter(user=request.user).exists(),
         "not_in_a_class": NOT_IN_A_CLASS,
     })
 
@@ -697,7 +726,7 @@ def api_new_session(request):
             DBChat.objects.create(session=session, role=role, message=content)
 
     try:
-        calculate_student_progress(request.user)
+        _refresh_progress(request.user)
     except Exception:
         logger.exception("Progress calculation failed")
 
@@ -933,7 +962,7 @@ def api_chat(request):
 
         user_message_count = DBChat.objects.filter(session=session, role="user").count()
         if user_message_count % 5 == 0:
-            calculate_student_progress(request.user)
+            _refresh_progress(request.user)
     except Exception:
         logger.exception("Chat persistence or progress calculation failed")
 
@@ -965,8 +994,12 @@ def api_reset(request):
 
 @login_required
 def api_list_sessions(request):
-    """Return all sessions for the current user, or for a student if teacher/admin."""
-    if not is_teacher_or_admin(request.user):
+    """Return the current user's own sessions, or a student's for teacher/admin.
+
+    Staff name the student with student_id; without it they get their own
+    chats, which for a teacher are their test chats.
+    """
+    if not is_teacher_or_admin(request.user) or "student_id" not in request.GET:
         sessions = Session.objects.filter(owner=request.user).order_by("-created_at")
     else:
         student_id_raw = request.GET.get("student_id")
@@ -993,7 +1026,11 @@ def api_list_sessions(request):
         # read (see visible_sessions).
         sessions = visible_sessions(request.user).filter(owner_id=student_id).order_by("-created_at")
 
-    data = [{"id": str(s.id), "title": s.title, "created_at": s.created_at.isoformat()} for s in sessions]
+    data = [
+        {"id": str(s.id), "title": s.title, "created_at": s.created_at.isoformat(),
+         "section_id": s.section_id}
+        for s in sessions
+    ]
     return JsonResponse({"sessions": data})
 
 
@@ -1030,9 +1067,10 @@ def api_session_messages(request, session_id):
     quizzes = list(Quiz.objects.filter(session=session).order_by("started_at", "id"))
     quiz_answers = [quiz.answers.order_by("-submitted_at").first() for quiz in quizzes]
 
-    # The owning student must not see the answer key of a quiz they have not
-    # answered. Staff always see it.
-    hide_unanswered_keys = not is_teacher_or_admin(request.user)
+    # The owner must not see the answer key of a quiz they have not answered,
+    # whether a student or a teacher in a test chat. Staff reading someone
+    # else's chat always see it.
+    hide_unanswered_keys = session.owner_id == request.user.id
     if hide_unanswered_keys:
         # Quizzes are matched to quiz-shaped assistant messages by order, as
         # loadSessionMessages does in chat.html: the Nth message that parses
@@ -1105,7 +1143,7 @@ def api_session_messages(request, session_id):
         })
 
     # set the active session for subsequent api_chat persistence
-    if not is_teacher_or_admin(request.user):
+    if session.owner_id == request.user.id:
         request.session['session_id'] = str(session.id)
 
     # The page shows the notice for the chat it has open, so switching to a
@@ -1356,7 +1394,7 @@ def api_grade_quiz(request):
     # Refresh cached StudentProgress so the dashboard quiz_average reflects
     # this attempt immediately. A recompute failure must not fail grading.
     try:
-        calculate_student_progress(request.user)
+        _refresh_progress(request.user)
     except Exception:
         logger.exception("Progress recompute after grading failed")
 

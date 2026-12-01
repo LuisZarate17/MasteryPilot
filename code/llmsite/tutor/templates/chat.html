@@ -21,7 +21,7 @@
       <label for="sessionSection" class="block text-xs font-medium text-gray-600 mb-1">Class</label>
       <select id="sessionSection" class="w-full rounded-lg border px-2 py-1 text-sm">
         {% for section in sections %}
-        <option value="{{ section.id }}">{{ section.course.name }} — {{ section.teacher }}</option>
+        <option value="{{ section.id }}"{% if section.id == selected_section_id %} selected{% endif %}>{{ section.course.name }} — {{ section.teacher }}</option>
         {% endfor %}
       </select>
     </div>
@@ -45,6 +45,12 @@
         </button>
       </div>
     </div>
+
+    {% if is_test_chat %}
+    <p role="note" class="mx-5 mt-4 rounded-xl bg-blue-50 border border-blue-200 px-4 py-2 text-sm text-blue-900">
+      Test chat: you see what a student in this class sees. Students and other teachers can't see your test chats, and they don't count toward any student's progress.
+    </p>
+    {% endif %}
 
     <div id="curriculumNotice" role="status" class="hidden mx-5 mt-4 rounded-xl bg-amber-50 border border-amber-200 px-4 py-2 text-sm text-amber-900"></div>
 
@@ -692,6 +698,7 @@
     const li = document.createElement("li");
     li.className = "session-item flex justify-between items-center p-2 rounded-lg hover:bg-gray-50 cursor-pointer";
     li.dataset.sessionId = session.id;
+    if (session.section_id != null) li.dataset.sectionId = session.section_id;
     li.innerHTML = `
       <button type="button" class="session-open flex-1 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 rounded"><span class="session-title">${escapeHtml(session.title)}</span></button>
       <div class="flex gap-2">
@@ -771,13 +778,20 @@
   });
 
   // --- Load sessions on page load ---
+  // Opened for one class (?section=, from a class's "Try this class's tutor"
+  // link), the page opens the newest chat in that class, or starts one there.
+  // Otherwise it opens the newest chat, or starts one if there are none.
+  const preselectedSectionId = {% if selected_section_id %}{{ selected_section_id }}{% else %}null{% endif %};
   document.addEventListener("DOMContentLoaded", async () => {
     await loadSessions();
-    const sessionList = document.getElementById("sessionList");
-    if (sessionList.children.length === 0) {
+    let openable = [...document.getElementById("sessionList").children];
+    if (preselectedSectionId !== null) {
+      openable = openable.filter(li => li.dataset.sectionId === String(preselectedSectionId));
+    }
+    if (openable.length === 0) {
       document.getElementById("newSession").click();
     } else {
-      const firstSessionId = sessionList.children[0].dataset.sessionId;
+      const firstSessionId = openable[0].dataset.sessionId;
       currentSessionId = firstSessionId;
       loadSessionMessages(firstSessionId);
     }
