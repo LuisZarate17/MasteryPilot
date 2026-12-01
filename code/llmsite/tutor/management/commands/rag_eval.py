@@ -121,7 +121,10 @@ class Command(BaseCommand):
                     ok = row["rejected"]
                     detail = "want nothing, got " + (str(row["retrieved"][:3]) or "nothing")
                 mark = self.style.SUCCESS("  PASS") if ok else self.style.ERROR("  FAIL")
-                self.stdout.write(f"{mark}  [{row['kind']}] {row['query']}\n         {detail}")
+                lines = [f"{mark}  [{row['kind']}] {row['query']}"]
+                lines.extend(f'         after: "{turn}"' for turn in row["previous"])
+                lines.append(f"         {detail}")
+                self.stdout.write("\n".join(lines))
             self.stdout.write("")
 
         self.stdout.write("=" * 68)

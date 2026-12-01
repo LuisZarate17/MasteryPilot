@@ -1,11 +1,14 @@
 {
-  "description": "Labelled retrieval set for `manage.py rag_eval`. Each query names the corpus documents that should come back. Queries with an empty `relevant` list SHOULD return nothing at all — the score cutoff is supposed to reject them, and a system that always returns its top-k will fail those rather than pass them for free.",
+  "description": "Labelled retrieval set for `manage.py rag_eval`. Each query names the corpus documents that should come back; an optional `previous` list holds the student's earlier messages (oldest first), which are folded into the search text exactly as the app does. Queries with an empty `relevant` list SHOULD return nothing at all — the score cutoff is supposed to reject them, and a system that always returns its top-k will fail those rather than pass them for free.",
   "kinds": {
     "paraphrase": "Asks for a concept in the student's own words, sharing few terms with the source. Dense retrieval should handle these.",
     "lexical": "Turns on a specific rare term. Dense embeddings compress rare terms badly; a sparse leg should carry these.",
     "near_miss": "Two corpus documents are plausible; only one is right. Measures precision, not just recall.",
     "code": "The answer lives inside a fenced code block. These fail while markdown ingestion deletes code.",
-    "off_topic": "Nothing in the corpus answers this. Success is returning no results."
+    "off_topic": "Nothing in the corpus answers this. Success is returning no results.",
+    "follow_up": "A short follow-up that means little on its own; the earlier message says what it is about. It should retrieve the earlier topic.",
+    "off_topic_after": "An off-topic question asked right after an on-topic one. It should return nothing: the earlier message must not carry it past the floor.",
+    "topic_switch": "A new on-topic question on a different subject from the earlier message. It should retrieve its own subject, not the earlier one."
   },
   "queries": [
     {"query": "how do I find the value of x when the letter is on both sides", "relevant": ["linear_equations.txt"], "kind": "paraphrase"},
@@ -30,6 +33,17 @@
     {"query": "what does print(count) do inside a while loop", "relevant": ["python_loops.md"], "kind": "code", "note": "Same: the loop body is code-only."},
     {"query": "what is the capital of France", "relevant": [], "kind": "off_topic"},
     {"query": "how do I reset my password", "relevant": [], "kind": "off_topic"},
-    {"query": "who won the world cup in 1998", "relevant": [], "kind": "off_topic"}
+    {"query": "who won the world cup in 1998", "relevant": [], "kind": "off_topic"},
+    {"query": "why?", "previous": ["how do I solve 2x + 3 = 7"], "relevant": ["linear_equations.txt"], "kind": "follow_up"},
+    {"query": "can you explain that again", "previous": ["what is the discriminant"], "relevant": ["quadratic_equations.txt"], "kind": "follow_up"},
+    {"query": "what about at night", "previous": ["how do plants make food from sunlight"], "relevant": ["photosynthesis.txt"], "kind": "follow_up"},
+    {"query": "can you show me an example", "previous": ["what is an accumulator variable"], "relevant": ["python_loops.md"], "kind": "follow_up"},
+    {"query": "I don't get it", "previous": ["what is the least common denominator"], "relevant": ["fractions.txt"], "kind": "follow_up"},
+    {"query": "and what about the nucleus", "previous": ["what do mitochondria do"], "relevant": ["cell_structure.txt"], "kind": "follow_up"},
+    {"query": "what is the capital of France", "previous": ["how do I solve 2x + 3 = 7"], "relevant": [], "kind": "off_topic_after"},
+    {"query": "who won the world cup in 1998", "previous": ["what is the discriminant"], "relevant": [], "kind": "off_topic_after"},
+    {"query": "how do I reset my password", "previous": ["how do plants make food from sunlight"], "relevant": [], "kind": "off_topic_after"},
+    {"query": "what time does the cafeteria open", "previous": ["what is an accumulator variable"], "relevant": [], "kind": "off_topic_after"},
+    {"query": "what do stomata do", "previous": ["how do I solve 2x + 3 = 7"], "relevant": ["photosynthesis.txt"], "kind": "topic_switch"}
   ]
 }

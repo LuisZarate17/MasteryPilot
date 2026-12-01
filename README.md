@@ -297,7 +297,7 @@ real FAISS index:
   that size always has *something* clearing the floor, and only 3 of 6 off-topic
   questions were rejected.
 
-There is also a 23-query, 6-document fixture in `tutor/tests/fixtures/eval/`
+There is also a 34-query, 6-document fixture in `tutor/tests/fixtures/eval/`
 that `rag_eval` and the dispatch-only `rag-verify` workflow run against. It is a
 fast regression check on ranking and rejection, not evidence about a real
 curriculum.

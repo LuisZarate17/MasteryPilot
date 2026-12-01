@@ -142,11 +142,19 @@ def evaluate(rag_module, queries, top_k, min_score=None):
     rag.MIN_SCORE is set to, which is calibrated for a real curriculum — pass
     FIXTURE_MIN_SCORE when evaluating the checked-in fixture, or every metric
     reports on a floor the corpus cannot clear.
+
+    A spec may carry "previous", the student's earlier messages oldest first.
+    The search text is then composed exactly as the application composes it, so
+    a follow-up is measured the way it is served.
     """
+    import rag
+
     kwargs = {} if min_score is None else {"min_score": min_score}
     rows = []
     for spec in queries:
-        hits = rag_module.retrieve(spec["query"], top_k=top_k, **kwargs)
+        previous = list(spec.get("previous") or [])
+        query_text = rag.build_retrieval_query(spec["query"], previous)
+        hits = rag_module.retrieve(query_text, top_k=top_k, **kwargs)
         ranked = _sources_of(hits)
         relevant = set(spec.get("relevant") or [])
 
@@ -167,6 +175,7 @@ def evaluate(rag_module, queries, top_k, min_score=None):
 
         rows.append({
             "query": spec["query"],
+            "previous": previous,
             "kind": spec.get("kind", "unspecified"),
             "relevant": sorted(relevant),
             "retrieved": ranked,
