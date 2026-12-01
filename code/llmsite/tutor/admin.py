@@ -1,8 +1,12 @@
 from django.contrib import admin
+from .throttle import ThrottledAdminAuthenticationForm
 from .models import (
     BaselineExclusion, Chat, Course, CurriculumFile, Enrollment, Quiz, QuizAnswer, School, SchoolAdminProfile,
     Section, Session, StudentProfile, StudentProgress,
 )
+
+# The admin's own sign-in page would otherwise be an unthrottled way to guess passwords.
+admin.site.login_form = ThrottledAdminAuthenticationForm
 
 admin.site.register(StudentProfile)
 admin.site.register(StudentProgress)

@@ -20,6 +20,7 @@ from django.urls import reverse
 from ..models import (
     Course, Enrollment, School, SchoolAdminProfile, Section, StudentProfile, TeacherProfile,
 )
+from ..models import FailedLogin
 from .base import PASSWORD, MasteryPilotTestCase
 
 NEW_PASSWORD = "BrandNewPass456!"
@@ -760,6 +761,22 @@ class StudentTests(SchoolManagementCase):
         response = self.reset(self.profile(self.ada).id)
         self.assertShown(response, "success", "Password changed for ada")
         self.assertTrue(self.password_works(self.ada, NEW_PASSWORD))
+
+    def test_reset_unlocks_a_locked_student_and_only_that_student(self):
+        for _ in range(10):
+            FailedLogin.objects.create(username="ada", address="10.0.0.5")
+        for _ in range(3):
+            FailedLogin.objects.create(username="ben", address="10.0.0.5")
+
+        self.reset(self.profile(self.ada).id)
+
+        self.assertFalse(FailedLogin.objects.filter(username="ada").exists())
+        self.assertEqual(FailedLogin.objects.filter(username="ben").count(), 3)
+        self.client.logout()
+        response = self.client.post(
+            "/login/", {"username": "ada", "password": NEW_PASSWORD}, REMOTE_ADDR="10.0.0.5"
+        )
+        self.assertEqual(response.status_code, 302)
 
     def test_reset_refuses_weak_mismatched_and_empty_passwords(self):
         ada_id = self.profile(self.ada).id

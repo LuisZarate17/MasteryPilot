@@ -391,3 +391,25 @@ class StudentProgress(models.Model):
 
     def __str__(self):
         return f"Progress for {self.user.username}: {self.overall_completion_percent}%"
+
+
+class FailedLogin(models.Model):
+    """One wrong-password attempt, kept only long enough to count recent ones.
+
+    See tutor/throttle.py. Rows older than LOGIN_FAILURE_WINDOW are deleted
+    whenever a new failure is recorded.
+    """
+
+    username = models.CharField(max_length=150, help_text="Casefolded")
+    address = models.CharField(max_length=45, blank=True, help_text="IPv4 or IPv6 text; empty if unknown")
+    at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['at']),  # pruning filters on `at` alone
+            models.Index(fields=['username', 'at']),
+            models.Index(fields=['address', 'at']),
+        ]
+
+    def __str__(self):
+        return f"{self.username} from {self.address or 'unknown'} at {self.at:%Y-%m-%d %H:%M:%S}"

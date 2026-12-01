@@ -20,6 +20,10 @@ When signup is on, the form may request:
 - Grade
 - Classes
 
+#### If sign-in is locked
+
+After 10 wrong passwords for the same username within 15 minutes, sign-in for that account is refused, even with the right password, and the page says "Too many failed sign-ins. Try again in about N minutes." Nothing needs to be done: the lock clears itself as the failed attempts pass the 15-minute mark, and attempts made while locked do not extend it. An admin who sets a new password for the account on the dashboard or the school page unlocks it at once.
+
 ### 2. Start at the landing page
 
 After login, students are taken to the landing page. This page shows:

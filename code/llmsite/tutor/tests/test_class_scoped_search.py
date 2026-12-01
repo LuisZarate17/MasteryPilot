@@ -649,7 +649,11 @@ class SessionSectionFieldTests(ScopeWorld):
         loader = MigrationLoader(connection)
 
         self.assertIn(("tutor", "0007_session_section"), loader.graph.nodes)
-        self.assertIn(("tutor", "0007_session_section"), loader.graph.leaf_nodes())
+        # Not the leaf any more: later migrations build on it. There is still
+        # one tutor leaf, and it comes after this migration.
+        leaves = loader.graph.leaf_nodes("tutor")
+        self.assertEqual(len(leaves), 1)
+        self.assertIn(("tutor", "0007_session_section"), loader.graph.forwards_plan(leaves[0]))
 
     def test_a_section_is_optional_and_set_null_on_delete(self):
         field = Session._meta.get_field("section")

@@ -21,6 +21,7 @@ from ..utils import (
     is_admin, is_school_admin, is_teacher_or_admin, school_admin_school, teacher_sessions,
     visible_students,
 )
+from ..throttle import clear_account
 from .curriculum import _refresh_after_files_deleted
 
 # Fewest graded questions before a low quiz average flags a student for
@@ -82,7 +83,8 @@ def signup(request):
         form = SignupForm(request.POST)
         if form.is_valid():
             user = form.save()
-            login(request, user)
+            # No authenticate() ran, and with two backends login() needs to be told which.
+            login(request, user, backend="django.contrib.auth.backends.ModelBackend")
             return redirect("/")
     else:
         form = SignupForm()
@@ -335,6 +337,7 @@ def account_password_edit(request):
 
     target.set_password(pw)
     target.save()
+    clear_account(target.username)
     messages.success(request, f"Password changed for {target.username}.")
     return redirect("dashboard")
 
@@ -471,6 +474,8 @@ def student_edit(request):
         student.save()
         student.user.save()
         student.enrollments.exclude(section__in=sections).delete()
+        if password_submitted:
+            clear_account(student.user.username)
         already = set(student.enrollments.values_list("section_id", flat=True))
         for section in sections:
             if section.id not in already:
