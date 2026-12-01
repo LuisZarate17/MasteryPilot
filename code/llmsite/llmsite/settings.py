@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
+from datetime import timedelta
 from pathlib import Path
 import os
 
@@ -283,6 +284,28 @@ SESSION_COOKIE_SECURE = SECURE_COOKIES
 SECURE_SSL_REDIRECT = _env_flag("DJANGO_SECURE_SSL_REDIRECT", False)
 if _env_flag("DJANGO_TRUST_PROXY_SSL_HEADER", False):
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+# Login throttling (tutor/throttle.py). Failures are counted in the database,
+# because gunicorn may run several workers that share no memory. An account
+# locks after this many wrong passwords inside the window, whatever address
+# they came from; an address locks after more, because a classroom can share one.
+LOGIN_FAILURE_WINDOW = timedelta(minutes=15)
+LOGIN_FAILURES_PER_ACCOUNT = 10
+LOGIN_FAILURES_PER_ADDRESS = 50
+
+# Which address the per-address limit sees. By default that is the socket peer
+# (REMOTE_ADDR). Behind a reverse proxy every visitor would share the proxy's
+# address, so turn this on to use the last X-Forwarded-For entry, the one the
+# proxy itself appended. Off by default: without a proxy in front, a client
+# could write that header and dodge the limit.
+TRUST_X_FORWARDED_FOR = _env_flag("DJANGO_TRUST_X_FORWARDED_FOR", False)
+
+# The throttle goes first so a locked account is refused before the password
+# is checked.
+AUTHENTICATION_BACKENDS = [
+    "tutor.throttle.LoginThrottleBackend",
+    "django.contrib.auth.backends.ModelBackend",
+]
 
 # Note: CSRF_COOKIE_HTTPONLY must remain False because the frontend
 # reads the CSRF token from the cookie via JavaScript (getCookie("csrftoken")).

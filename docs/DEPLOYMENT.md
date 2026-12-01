@@ -90,6 +90,7 @@ Recommended:
 - `DJANGO_ALLOWED_HOSTS` — add the server's LAN IP or DNS name.
 - `DJANGO_SECURE_COOKIES` — `1` behind TLS, `0` on plain HTTP. Session and CSRF cookies are marked Secure when on; leaving it on without TLS prevents the browser from sending the CSRF token and breaks login.
 - `DJANGO_SECURE_SSL_REDIRECT` — `1` to redirect HTTP to HTTPS. Off by default and deliberately independent of the setting above, because enabling it without TLS makes the site unreachable. If you terminate TLS at a proxy, set `DJANGO_TRUST_PROXY_SSL_HEADER=1` at the same time or the redirect will loop indefinitely. The `setup.sh` deployment serves plain HTTP with no proxy, so both stay off there.
+- `DJANGO_TRUST_X_FORWARDED_FOR` — `1` to take the client address from the last entry of the `X-Forwarded-For` header, the one your own proxy appended. Off by default. Login throttling counts failures per address as well as per account, so turn this on only behind a reverse proxy that sets the header; without it, every visitor looks like the proxy's address and shares one limit. With it on but no proxy in front, a client could forge the header and dodge the per-address limit. If Gunicorn listens on a unix socket behind the proxy, `REMOTE_ADDR` is empty and the per-address limit never applies unless this flag is on.
 
 Depending on model strategy, operators may also need:
 

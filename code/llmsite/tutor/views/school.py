@@ -26,6 +26,7 @@ from ..models import (
     StudentProfile, TeacherProfile,
 )
 from ..utils import is_admin, school_admin_school
+from ..throttle import clear_account
 from .accounts import _display_name_for_user, _may_manage, _password_problems, _split_full_name
 from .curriculum import _refresh_after_files_deleted
 
@@ -564,6 +565,7 @@ def _student_password(request, school):
         return
     target.set_password(pw)
     target.save()
+    clear_account(target.username)
     messages.success(request, f"Password changed for {target.username}.")
 
 

@@ -273,7 +273,7 @@ python manage.py refresh_all_progress --user-id <id>
 ## Administrative Limitations
 
 - A chat message is capped at 4,000 characters, and a student can create at most 10 sessions a minute.
-- There is no login throttling or account lockout.
+- Login is throttled: 10 wrong passwords for one username, or 50 from one address, within 15 minutes lock that account or address until the oldest failures are 15 minutes old. The lock clears itself, and setting a new password for the account on the dashboard or the school page unlocks it at once. Behind a reverse proxy, set `DJANGO_TRUST_X_FORWARDED_FOR=1` so the per-address limit sees each client rather than the proxy (see `DEPLOYMENT.md`).
 - No bulk account UI is present in the dashboard.
 - Export is per-student, not bulk by class or date range.
 - The application uses SQLite by default.
