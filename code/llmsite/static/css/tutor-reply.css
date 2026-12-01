@@ -1,0 +1,43 @@
+/* Tutor reply layout (see js/tutor-reply.js). Plain CSS because app.css is a
+   purged Tailwind build that only holds the classes the templates already use. */
+
+.tutor-bubble p + p {
+  margin-top: 0.5rem;
+}
+
+.tutor-ask {
+  font-weight: 600;
+}
+
+/* "From your class materials" chip under the bubble. #2f3dad on #eef0fe is
+   about 7:1, well above the 4.5:1 AA minimum. */
+.tutor-cite {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin-top: 0.25rem;
+  padding: 0.25rem 0.75rem 0.25rem 0.5rem;
+  border-radius: 9999px;
+  background: #eef0fe;
+  color: #2f3dad;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  max-width: 100%;
+}
+
+/* Long file names wrap anywhere rather than truncate: unbreakable text here
+   sets the chat column's minimum width, and on a phone it pushed the whole
+   chat wider than the screen. */
+.tutor-cite span {
+  overflow-wrap: anywhere;
+}
+
+.tutor-cite svg {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+}
+
+.tutor-cite b {
+  font-weight: 700;
+}

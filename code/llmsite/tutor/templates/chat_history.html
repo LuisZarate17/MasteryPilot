@@ -1,5 +1,6 @@
 <!-- chat.html -->
 {% extends "base.html" %}
+{% load static %}
 {% block title %}Chat · MasteryPilot{% endblock %}
 {% block content %}
 <div class="grid lg:grid-cols-[240px_minmax(0,1fr)] gap-6">
@@ -31,6 +32,8 @@
 {% endblock %}
 
 {% block scripts %}
+<link rel="stylesheet" href="{% static 'css/tutor-reply.css' %}">
+<script src="{% static 'js/tutor-reply.js' %}"></script>
 <script>
   const chatForm = document.getElementById("chatForm");
   const chatInput = document.getElementById("chatInput");
@@ -69,18 +72,39 @@ function appendMessage(role, text, quizAttempt = null) {
   if (role === "user") {
     div.innerHTML = `<div class='bg-brand-600 text-white rounded-2xl px-4 py-2 max-w-[75%]'>${escapeHtml(text || "")}</div>`;
   } else {
-    const rendered = formatTeacherMessage(text || "", quizAttempt);
-    div.innerHTML = `<div class='h-8 w-8 rounded-full bg-brand-600 shrink-0'></div>
+    const quizObj = parseQuizJson(text || "");
+    if (quizObj) {
+      const rendered = renderReadOnlyQuiz(quizObj, quizAttempt);
+      div.innerHTML = `<div class='h-8 w-8 rounded-full bg-brand-600 shrink-0'></div>
       <div class='bg-gray-100 rounded-2xl px-4 py-2 max-w-[75%]'>${rendered}</div>`;
+    } else {
+      renderTutorReply(div, text || "");
+    }
   }
   chatLog.appendChild(div);
   chatLog.scrollTop = chatLog.scrollHeight;
 }
 
-function formatTeacherMessage(text, quizAttempt) {
-  const quizObj = parseQuizJson(text);
-  if (!quizObj) return escapeHtml(text);
-  return renderReadOnlyQuiz(quizObj, quizAttempt);
+// A normal tutor reply, laid out as the student sees it (js/tutor-reply.js).
+// This page shows replies as plain text, so each paragraph goes in as text.
+function renderTutorReply(row, text) {
+  const { body, source } = splitCitation(text);
+  const avatar = document.createElement("div");
+  avatar.className = "h-8 w-8 rounded-full bg-brand-600 shrink-0";
+  const column = document.createElement("div");
+  column.className = "flex flex-col items-start max-w-[75%]";
+  const bubble = document.createElement("div");
+  bubble.className = "tutor-bubble bg-gray-100 rounded-2xl px-4 py-2";
+  separateFinalQuestion(body).split("\n\n").forEach(part => {
+    const p = document.createElement("p");
+    p.textContent = part;
+    bubble.appendChild(p);
+  });
+  markQuestion(bubble);
+  column.appendChild(bubble);
+  if (source) column.appendChild(citationChip(source));
+  row.appendChild(avatar);
+  row.appendChild(column);
 }
 
 function renderReadOnlyQuiz(quizObj, quizAttempt) {
