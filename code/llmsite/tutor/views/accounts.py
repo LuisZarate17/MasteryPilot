@@ -15,10 +15,11 @@ from django.views.decorators.http import require_http_methods
 from ..forms import SignupForm
 from ..models import (
     AdminProfile, Course, CurriculumFile, Enrollment, Quiz, School, SchoolAdminProfile, Section,
-    StudentProfile, StudentProgress, TeacherProfile,
+    StudentProfile, TeacherProfile,
 )
 from ..utils import (
-    is_admin, is_school_admin, is_teacher_or_admin, school_admin_school, visible_students,
+    is_admin, is_school_admin, is_teacher_or_admin, school_admin_school, teacher_sessions,
+    visible_students,
 )
 from .curriculum import _refresh_after_files_deleted
 
@@ -142,34 +143,49 @@ def dashboard_page(request):
             .order_by("course__school__name", "course__name")
         )
 
-    # Get intervention list
+    # The intervention list is for teachers, and is worked out per class from
+    # the chats in the teacher's own sections: one student can be fine in one
+    # class and failing in another. Admins who don't teach get none; they open
+    # a student's progress page instead.
     intervention_list = []
     intervention_alert = False
-    for student in students:
-        progress = StudentProgress.objects.filter(user=student.user).first()
-        if progress is None:
-            continue
-
-        if progress.quiz_average is None:
-            continue
-
-        # Every question is worth one point, so possible_pts is the number of
-        # questions the student has been graded on. A handful of answers is too
-        # little evidence to flag anyone.
-        graded_questions = int(
-            Quiz.objects.filter(session__owner=student.user, status="graded")
-            .aggregate(total=Sum("possible_pts"))["total"]
-            or 0
+    if is_teacher_flag:
+        per_class = (
+            Quiz.objects.filter(session__in=teacher_sessions(request.user), status="graded")
+            .order_by()
+            .values("session__owner", "session__section")
+            .annotate(possible=Sum("possible_pts"), earned=Sum("earned_pts"))
         )
-        if graded_questions < MIN_GRADED_QUESTIONS_FOR_FLAG:
-            continue
+        flagged = []
+        for row in per_class:
+            # Every question is worth one point, so possible_pts is the number
+            # of questions the student has been graded on. A handful of answers
+            # is too little evidence to flag anyone.
+            graded_questions = int(row["possible"] or 0)
+            if graded_questions < MIN_GRADED_QUESTIONS_FOR_FLAG:
+                continue
+            average = row["earned"] / row["possible"]
+            if average < 0.7:
+                flagged.append((row["session__owner"], row["session__section"],
+                                1 if average < 0.5 else 0, graded_questions))
 
-        if progress.quiz_average < 0.7:
-            if progress.quiz_average < 0.5:
-                intervention_list.append((student, 1, graded_questions))
-                intervention_alert = True
-            else:
-                intervention_list.append((student, 0, graded_questions))
+        profiles = {
+            p.user_id: p
+            for p in StudentProfile.objects.select_related("user")
+            .filter(user_id__in={owner for owner, *_ in flagged})
+        }
+        sections_by_id = {
+            s.pk: s
+            for s in Section.objects.select_related("course", "teacher__user")
+            .filter(pk__in={section for _, section, *_ in flagged})
+        }
+        for owner, section, level, graded_questions in flagged:
+            if owner in profiles:
+                intervention_list.append(
+                    (profiles[owner], level, graded_questions, sections_by_id[section])
+                )
+        intervention_list.sort(key=lambda e: (str(e[0]).casefold(), e[3].course.name.casefold()))
+        intervention_alert = any(level == 1 for _, level, _, _ in intervention_list)
 
 
     context = {
@@ -178,6 +194,7 @@ def dashboard_page(request):
         "admins": admins,
         "students": students,
         "intervention_list": intervention_list,
+        "shows_intervention": is_teacher_flag,
         "library_courses": library_courses,
         "library_sections": library_sections,
         "is_admin": is_admin_flag,

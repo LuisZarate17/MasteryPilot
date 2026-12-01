@@ -8,7 +8,7 @@ view with ?student_id=.
 
 from django.urls import reverse
 
-from ..models import Quiz, QuizAnswer
+from ..models import Quiz, QuizAnswer, Section
 from ..utils import calculate_student_progress
 from ..views.accounts import MIN_GRADED_QUESTIONS_FOR_FLAG
 from .base import MasteryPilotTestCase
@@ -81,7 +81,8 @@ class InterventionFlagTests(MasteryPilotTestCase):
     def setUp(self):
         self.teacher = self.make_teacher("flag_teacher")
         self.student = self.make_student("flag_student", teacher=self.teacher.teacherprofile)
-        self.session = self.make_session(self.student)
+        self.section = Section.objects.get(teacher=self.teacher.teacherprofile)
+        self.session = self.make_session(self.student, section=self.section)
 
     def flags(self):
         calculate_student_progress(self.student)
@@ -114,8 +115,9 @@ class InterventionFlagTests(MasteryPilotTestCase):
         response, flagged = self.flags()
 
         self.assertEqual(len(flagged), 1)
-        student, level, count = flagged[0]
+        student, level, count, section = flagged[0]
         self.assertEqual(student.user, self.student)
+        self.assertEqual(section, self.section)
         self.assertEqual(level, 1)
         self.assertEqual(count, 5)
         self.assertIsInstance(count, int)
@@ -129,14 +131,27 @@ class InterventionFlagTests(MasteryPilotTestCase):
         response, flagged = self.flags()
 
         self.assertEqual(len(flagged), 1)
-        _, level, count = flagged[0]
+        _, level, count, _ = flagged[0]
         self.assertEqual(level, 0)
         self.assertEqual(count, 5)
         self.assertFalse(response.context["intervention_alert"])
 
+    def test_the_thresholds_are_below_fifty_and_below_seventy_percent(self):
+        for earned, expected in ((9, [1]), (10, [0]), (13, [0]), (14, [])):
+            with self.subTest(percent=earned * 5):
+                Quiz.objects.filter(session=self.session).delete()
+                graded_quiz(self.session, earned=earned, possible=20)
+
+                _, flagged = self.flags()
+
+                self.assertEqual([level for _, level, _, _ in flagged], expected)
+
     def test_the_count_spans_every_graded_quiz(self):
         graded_quiz(self.session, earned=0, possible=3)
-        graded_quiz(self.make_session(self.student, title="Second"), earned=0, possible=4)
+        graded_quiz(
+            self.make_session(self.student, title="Second", section=self.section),
+            earned=0, possible=4,
+        )
 
         _, flagged = self.flags()
 
@@ -145,7 +160,7 @@ class InterventionFlagTests(MasteryPilotTestCase):
     def test_ungraded_quizzes_do_not_count_toward_the_minimum(self):
         graded_quiz(self.session, earned=0, possible=2)
         Quiz.objects.create(
-            session=self.make_session(self.student, title="Walked away"),
+            session=self.make_session(self.student, title="Walked away", section=self.section),
             status="submitted",
             quiz_json={"test": {}},
             possible_pts=10,
@@ -163,7 +178,10 @@ class AbandonedQuizTests(MasteryPilotTestCase):
 
     def add_quiz(self, status, title):
         return Quiz.objects.create(
-            session=self.make_session(self.student, title=title),
+            session=self.make_session(
+                self.student, title=title,
+                section=Section.objects.get(teacher=self.teacher.teacherprofile),
+            ),
             status=status,
             quiz_json={"test": {}},
         )

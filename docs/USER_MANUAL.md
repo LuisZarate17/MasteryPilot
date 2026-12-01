@@ -76,7 +76,10 @@ Students can open the detailed progress page to review:
 - Overall completion
 - Session history
 - Quiz-related progress information
+- A "By class" table with your chats, quizzes and quiz average in each class, and one more row for chats with no class
 - Recent activity
+
+The numbers at the top of the progress page, and the totals on the landing page, cover all of your classes together.
 
 ### 7. Reset password
 
@@ -98,9 +101,11 @@ In the Students section, teachers can:
 
 A teacher reads only the chats from their own classes: a teacher can open a chat, and it shows up in their lists, exports and progress page, only if it was started in one of their sections and the student is still in that section. A student's chats in another teacher's class, chats with no class, and chats from a class the student has left are not shown to the teacher. School admins and the district admin see all of a student's chats.
 
+A student's progress page shows you numbers from those chats only: the quiz average, chats, quizzes, messages, Current Topic and the "By class" table all count just your own classes, not the student's work elsewhere.
+
 ### 3. Review intervention list
 
-The Intervention section highlights students who may need extra support based on performance thresholds.
+The Intervention section highlights students who may need extra support based on performance thresholds. It works class by class: a student is listed once for each of your classes where their quiz results are low, with the class named, so a student doing well in another teacher's class is not hidden or flagged by it. Each class needs at least 5 graded questions before it can flag a student.
 
 ### 4. Upload curriculum
 
@@ -112,7 +117,7 @@ Teachers can export chat history for students assigned to them in CSV or JSON fo
 
 ## Admin Guide
 
-Admins can perform all teacher actions plus:
+Admins can perform most teacher actions plus:
 
 - Create teacher, admin, and student accounts
 - Delete accounts
@@ -120,6 +125,8 @@ Admins can perform all teacher actions plus:
 - Assign or remove mentor relationships
 - Manage each course's baseline library and any section's library
 - Export data for any student
+
+Admins have no Intervention list; it is for teachers, class by class. To check on a student, open their progress page from the Students section. An admin's progress page counts all of the student's chats, and its "By class" table shows each class and the chats with no class.
 
 ## Common Tasks
 

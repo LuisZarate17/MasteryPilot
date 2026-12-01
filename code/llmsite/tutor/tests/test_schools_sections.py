@@ -506,25 +506,29 @@ class AccountCreateSchoolTests(SchoolsWorldMixin, MasteryPilotTestCase):
 class InterventionVisibilityTests(SchoolsWorldMixin, MasteryPilotTestCase):
     def setUp(self):
         self.build_world()
-        for student in (self.ada, self.ben, self.cy):
-            graded_quiz(self.make_session(student), earned=0, possible=5)
+        # The chats are in each teacher's own section: flags come from them.
+        for student, section in (
+            (self.ada, self.a_algebra), (self.ada, self.b_biology),
+            (self.ben, self.c_algebra), (self.cy, self.d_algebra),
+        ):
+            graded_quiz(self.make_session(student, section=section), earned=0, possible=5)
             calculate_student_progress(student)
 
     def flagged(self, user):
         self.client.force_login(user)
         response = self.client.get(reverse("dashboard"))
-        return {s.user.username for s, _level, _count in response.context["intervention_list"]}
+        return {e[0].user.username for e in response.context["intervention_list"]}
 
     def test_a_teacher_is_told_only_about_students_in_their_sections(self):
         self.assertEqual(self.flagged(self.ms_a), {"ada"})
         self.assertEqual(self.flagged(self.mr_b), {"ada"})
         self.assertEqual(self.flagged(self.ms_c), {"ben"})
 
-    def test_a_school_admin_is_told_about_their_school(self):
-        self.assertEqual(self.flagged(self.make_school_admin("alpha_boss", self.alpha)), {"ada", "ben"})
+    def test_a_school_admin_who_does_not_teach_has_no_intervention_list(self):
+        self.assertEqual(self.flagged(self.make_school_admin("alpha_boss", self.alpha)), set())
 
-    def test_a_district_admin_is_told_about_everyone(self):
-        self.assertEqual(self.flagged(self.make_admin("district")), {"ada", "ben", "cy"})
+    def test_a_district_admin_has_no_intervention_list(self):
+        self.assertEqual(self.flagged(self.make_admin("district")), set())
 
 
 class DashboardEnrolmentVisibilityTests(SchoolsWorldMixin, MasteryPilotTestCase):

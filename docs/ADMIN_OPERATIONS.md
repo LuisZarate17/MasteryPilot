@@ -35,7 +35,7 @@ The custom dashboard is the main staff interface. It contains:
 
 - Students
 - Libraries
-- Intervention
+- Intervention (teachers only)
 - Accounts
 - Export Data
 
@@ -171,10 +171,14 @@ Staff can open:
 
 ### Intervention section
 
-The dashboard flags students who may need help based on quiz average thresholds:
+Teachers see a list of students who may need help, based on quiz average thresholds:
 
 - "Struggling"
 - "Failing"
+
+The list is worked out per class, only for teachers, and only from the chats in that class. A student appears once for each of the teacher's sections where their quiz average in that section is low (at least 5 graded questions in it), with the class named. A student at 100% in one class and 0% in another is flagged only by the second class's teacher. A teacher who is also a school admin is flagged only for the sections they teach. Chats with no class never flag anyone, and a student who has left a section stops flagging for that teacher.
+
+The district admin and school admins have no Intervention section, unless they also teach, in which case it lists only their own classes. They open a student's progress page instead, which counts all of the student's chats and has a "By class" table.
 
 This is intended as a lightweight intervention signal, not a formal grading system.
 
@@ -261,7 +265,7 @@ python manage.py refresh_all_progress --user-id <id>
 
 - Use strong passwords for manually created accounts.
 - Assign mentors explicitly when student oversight is required.
-- Review intervention flags regularly.
+- Teachers should review their intervention flags regularly.
 - Export student data only for approved operational or reporting reasons.
 - Avoid storing exported chat files in unsecured shared locations.
 - Keep curriculum documents organized and remove outdated material.
