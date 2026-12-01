@@ -232,6 +232,9 @@ def section_library(request, section_id):
         "can_toggle": can_toggle_exclusions(request.user, section),
         "can_manage": can_manage_section_files(request.user, section),
         "can_see_course": can_manage_baseline(request.user, course),
+        # Only the section's own teacher; an admin who can open the page but
+        # does not teach it has no test chat there.
+        "can_try_tutor": section.teacher.user_id == request.user.id,
     })
 
 

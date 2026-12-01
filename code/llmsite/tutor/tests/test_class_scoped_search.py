@@ -116,9 +116,9 @@ class ChatSectionsTests(ScopeWorld):
     def test_a_student_in_nothing_gets_nothing(self):
         self.assertEqual(self.names(self.dee), [])
 
-    def test_a_teachers_own_sections_are_not_chat_sections(self):
-        self.assertEqual(self.names(self.ms_a), [])
-        self.assertEqual(self.names(self.mr_b), [])
+    def test_a_teachers_own_sections_are_chat_sections(self):
+        self.assertEqual(self.names(self.ms_a), [("Algebra 1", "Ms. A")])
+        self.assertEqual(self.names(self.mr_b), [("Biology", "Mr. B")])
 
     def test_nobody_gets_someone_elses_sections(self):
         self.assertNotIn(("Algebra 1", "Ms. C"), self.names(self.ada))
@@ -159,8 +159,14 @@ class SessionScopeTests(ScopeWorld):
 
         self.assertIsNone(library.session_scope(session))
 
-    def test_a_session_owned_by_a_teacher_gets_no_scope(self):
-        self.assertIsNone(library.session_scope(self.session(self.ms_a, self.a_algebra)))
+    def test_a_teachers_session_in_their_own_section_uses_its_scope(self):
+        self.assertEqual(
+            library.session_scope(self.session(self.ms_a, self.a_algebra)),
+            library.search_scope(self.a_algebra),
+        )
+
+    def test_a_teachers_session_in_another_teachers_section_gets_no_scope(self):
+        self.assertIsNone(library.session_scope(self.session(self.ms_a, self.c_algebra)))
 
     def test_a_section_that_was_never_theirs_gives_no_scope(self):
         self.assertIsNone(library.session_scope(self.session(self.ben, self.a_algebra)))
@@ -243,8 +249,8 @@ class NewSessionSectionTests(ScopeWorld):
                 self.assertEqual(adapter.start_chat_calls, [])
         self.assertFalse(Session.objects.filter(owner=self.ada).exists())
 
-    def test_a_teacher_cannot_pick_any_section_not_even_their_own(self):
-        for section in (self.a_algebra, self.c_algebra):
+    def test_a_teacher_cannot_pick_a_section_they_do_not_teach(self):
+        for section in (self.c_algebra, self.d_algebra):
             with self.subTest(section=str(section)):
                 response, adapter = self.start(self.ms_a, section_id=section.id)
 
@@ -270,12 +276,13 @@ class NewSessionSectionTests(ScopeWorld):
         self.assertEqual(Session.objects.get(owner=self.ben).section, self.c_algebra)
 
     def test_a_teacher_without_a_class_cannot_start_a_chat(self):
-        response, adapter = self.start(self.ms_a)
+        idle = self.make_teacher("idle_teacher")
+        response, adapter = self.start(idle)
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["error"], NOT_IN_A_CLASS)
         self.assertEqual(adapter.start_chat_calls, [])
-        self.assertFalse(Session.objects.filter(owner=self.ms_a).exists())
+        self.assertFalse(Session.objects.filter(owner=idle).exists())
 
     def test_a_user_in_no_class_cannot_start_a_chat(self):
         response, adapter = self.start(self.dee)

@@ -89,7 +89,7 @@ If password reset is enabled in the deployment environment, students can use the
 
 ### 1. Open the dashboard
 
-Teachers are redirected to the dashboard after login.
+Teachers are redirected to the dashboard after login. From there they can also try their class's tutor (see "Try your class's tutor" below).
 
 ### 2. Review students
 
@@ -114,6 +114,17 @@ Open the Libraries section of the dashboard and choose one of your sections. A s
 ### 5. Export student chat data
 
 Teachers can export chat history for students assigned to them in CSV or JSON format. The export holds only the chats from the teacher's own classes.
+
+### 6. Try your class's tutor
+
+You can chat with the tutor of a class you teach, to check that it stays on topic and uses that class's files. It answers as it would for a student in the class.
+
+- On the dashboard, select **Try your class's tutor**. On a section's library page, select **Try this class's tutor** to open the chat with that class already chosen.
+- If you teach more than one class, pick the class from the **Class** list beside `New` before you start the chat. The choice cannot be changed afterwards, so start a new chat to try another class.
+- A banner on the chat page reminds you that this is a test chat.
+- Test chats are private. Students, other teachers and school admins never see them, and they do not count toward any student's progress, flags, Chat History or exports.
+- If you are taken off a class, your old test chat in it no longer searches the class's files, and you cannot start a new one there.
+- A teacher with no class, and an admin who does not teach, are sent to the dashboard if they open the chat page.
 
 ## Admin Guide
 

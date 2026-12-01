@@ -65,6 +65,11 @@
 
   <!-- Main Dashboard Content Area -->
   <section class="bg-white rounded-2xl border shadow-sm flex flex-col p-6">
+    {% if teaches_a_class %}
+    <p class="mb-3 text-sm">
+      <a href="{% url 'chat' %}" class="text-brand-600 hover:underline">Try your class's tutor</a>
+    </p>
+    {% endif %}
     <header class="mb-4 border-b pb-3">
       <h2 id="dashboardSectionTitle" class="text-lg font-semibold text-gray-900">
         Accounts

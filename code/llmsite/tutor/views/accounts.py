@@ -197,6 +197,8 @@ def dashboard_page(request):
         "shows_intervention": is_teacher_flag,
         "library_courses": library_courses,
         "library_sections": library_sections,
+        # For the "Try your class's tutor" link: staff who teach a section.
+        "teaches_a_class": bool(library_sections),
         "is_admin": is_admin_flag,
         "is_teacher": is_teacher_flag,
         "is_school_admin": is_school_admin(request.user),
