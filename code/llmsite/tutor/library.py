@@ -126,7 +126,51 @@ def store_upload(uploaded, *, course, section, user, replace):
         return None, error, False
 
     folder = library_folder(course.school_id, course.id, section.id if section else None)
-    os.makedirs(folder, exist_ok=True)
+    # The folders this call creates are taken away again unless a file ends up
+    # saved in them, so a refused upload leaves no empty folder behind.
+    created = _missing_folders(folder)
+    result = (None, None, False)
+    try:
+        os.makedirs(folder, exist_ok=True)
+        result = _store_in_folder(
+            uploaded, name, folder, course=course, section=section, user=user, replace=replace,
+        )
+        return result
+    finally:
+        if result[0] is None:
+            _remove_empty_folders(created)
+
+
+def _missing_folders(folder):
+    """*folder* and those of its parents that do not exist yet, innermost first.
+
+    Stops at the curriculum root, which is never included, and never goes
+    outside it.
+    """
+    root = os.path.abspath(str(settings.CURRICULUM_ROOT))
+    missing = []
+    path = os.path.abspath(folder)
+    while path.startswith(root + os.sep) and not os.path.exists(path):
+        missing.append(path)
+        path = os.path.dirname(path)
+    return missing
+
+
+def _remove_empty_folders(folders):
+    """Remove *folders*, innermost first, stopping at the first that will not go.
+
+    os.rmdir only removes an empty folder, so a folder that has since received
+    a file (another upload racing this one) is left alone. Never raises.
+    """
+    for path in folders:
+        try:
+            os.rmdir(path)
+        except OSError:
+            return
+
+
+def _store_in_folder(uploaded, name, folder, *, course, section, user, replace):
+    """The part of store_upload that runs once *folder* exists."""
     root = os.path.realpath(str(settings.CURRICULUM_ROOT))
     if not os.path.realpath(folder).startswith(root + os.sep):
         return None, "That file name is not allowed.", False
@@ -151,7 +195,13 @@ def store_upload(uploaded, *, course, section, user, replace):
             "Tick “Replace” to overwrite it."
         ), False
 
-    temp = tempfile.NamedTemporaryFile(dir=folder, prefix=".upload-", suffix=".part", delete=False)
+    try:
+        temp = tempfile.NamedTemporaryFile(dir=folder, prefix=".upload-", suffix=".part", delete=False)
+    except FileNotFoundError:
+        # A refused upload that made this new folder a moment ago may just have
+        # removed it again (see store_upload); make it once more.
+        os.makedirs(folder, exist_ok=True)
+        temp = tempfile.NamedTemporaryFile(dir=folder, prefix=".upload-", suffix=".part", delete=False)
     try:
         digest = hashlib.sha256()
         size = 0

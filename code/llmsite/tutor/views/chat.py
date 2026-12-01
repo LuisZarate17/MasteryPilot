@@ -676,6 +676,8 @@ def api_new_session(request):
         return JsonResponse({"ok": False, "error": "Request is too large."}, status=413)
     except Exception:
         return HttpResponseBadRequest("Invalid JSON")
+    if not isinstance(data, dict):
+        return HttpResponseBadRequest("Expected a JSON object")
 
     recent = Session.objects.filter(
         owner=request.user, created_at__gte=timezone.now() - timedelta(minutes=1)
@@ -750,6 +752,8 @@ def api_chat(request):
         return HttpResponse("Request is too large", status=413)
     except Exception:
         return HttpResponseBadRequest("Invalid JSON")
+    if not isinstance(data, dict):
+        return HttpResponseBadRequest("Expected a JSON object")
 
     msg = (data.get("message") or "").strip()
     if not msg:
@@ -1007,6 +1011,9 @@ def api_list_sessions(request):
             student_id = int(student_id_raw)
         except (TypeError, ValueError):
             return JsonResponse({"sessions": []})
+        # An id past 64 bits would overflow the query below; no user has one.
+        if not _INT64_MIN <= student_id <= _INT64_MAX:
+            return JsonResponse({"sessions": []})
 
         # Staff other than the district admin may only list sessions for
         # students they can see, matching api_session_messages,
@@ -1227,6 +1234,8 @@ def api_rename_session(request, session_id):
         data = json.loads(request.body.decode("utf-8")) if request.body else {}
     except Exception:
         return HttpResponseBadRequest("Invalid JSON")
+    if not isinstance(data, dict):
+        return HttpResponseBadRequest("Expected a JSON object")
     new_title = (data.get("title") or "").strip()
     if not new_title:
         return HttpResponseBadRequest("title is required")
@@ -1262,6 +1271,8 @@ def api_grade_quiz(request):
         data = json.loads(request.body.decode("utf-8"))
     except Exception:
         return HttpResponseBadRequest("Invalid JSON")
+    if not isinstance(data, dict):
+        return HttpResponseBadRequest("Expected a JSON object")
 
     session = _resolve_session(request, data)
     if session is None:
