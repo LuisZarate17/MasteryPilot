@@ -54,14 +54,12 @@
 
     <div id="curriculumNotice" role="status" class="hidden mx-5 mt-4 rounded-xl bg-amber-50 border border-amber-200 px-4 py-2 text-sm text-amber-900"></div>
 
-    <div id="chatLog" role="log" aria-live="polite" aria-label="Conversation" class="flex-1 overflow-y-auto p-5 space-y-4">
-      <div class="flex gap-3">
-        <div class="h-8 w-8 rounded-full bg-brand-600 shrink-0"></div>
-        <div class="bg-gray-100 rounded-2xl px-4 py-2" id="initial-chat">
-          Initializing...
-        </div>
-      </div>
+    <div id="chatLog" role="log" aria-live="polite" aria-label="Conversation" tabindex="-1" class="flex-1 overflow-y-auto p-5 space-y-4">
+      {# The "getting your tutor ready" bubble is put here by setChatStatus() as the script starts. #}
     </div>
+
+    {# One slot for the slow-reply notice and for failures, so the two can never show together. #}
+    <div id="chatBanner"></div>
 
     <!-- Message Input -->
     <div class="border-t p-3">
@@ -75,7 +73,7 @@
         </button>
       </form>
     </div>
-    <div id="typing-alert-div" role="status" class="px-4 py-2 font-semibold"></div>
+    <p id="chatStatus" role="status" class="sr-only"></p>
 
     <!-- Quiz Feedback Modal (hidden by default) -->
     <div id="quizFeedbackModal" role="dialog" aria-modal="true" aria-labelledby="quizFeedbackTitle"
@@ -127,8 +125,11 @@
   const chatLog = document.getElementById("chatLog");
   const curriculumNotice = document.getElementById("curriculumNotice");
   const sessionSection = document.getElementById("sessionSection");
-  const typingAlertDiv = document.getElementById("typing-alert-div");
-  const initialChat = document.getElementById("initial-chat");
+  const chatBanner = document.getElementById("chatBanner");
+  const chatStatusLive = document.getElementById("chatStatus");
+  const sendButton = document.getElementById("chat-send-button");
+  const newSessionButton = document.getElementById("newSession");
+  const normalPlaceholder = chatInput.placeholder;
   const quizCard = document.getElementById("quizCard");
   const quizForm = document.getElementById("quizForm");
   const submitQuizBtn = document.getElementById("submitQuizBtn");
@@ -143,6 +144,24 @@
   let activeQuizObj = null;
   let quizModalOpener = null;
   let slowReplyTimer = null;
+  let longReplyTimer = null;
+  let chatStatusKind = "idle";
+  // Which actor owns the status now. setChatStatus hands out a new number; an
+  // actor ends its own state with endChatStatus(token), which does nothing if
+  // another actor has taken the status since.
+  let chatStatusToken = 0;
+  let thinkingRow = null;
+  let gettingReadyRow = null;
+  // Bumped when the open chat changes (a switch, a new chat once it is ready, a
+  // delete of the open chat), so a reply or load that finishes late can tell it
+  // is no longer the open chat's.
+  let chatEpoch = 0;
+  let firstChatShown = false;
+  let creatingChat = false;
+  let loadSeq = 0;
+
+  // The page opens on a getting-ready bubble, until the first chat is shown.
+  setChatStatus("getting-ready");
 
   // --- Main chat submit ---
   chatForm.addEventListener("submit", async (e) => {
@@ -153,14 +172,36 @@
 
     const userBubble = appendMessage("user", text);
     chatInput.value = "";
-    await showTypingAlert();
+    const token = setChatStatus("thinking");
+    const epoch = chatEpoch;
+    const sentSessionId = currentSessionId;
 
     // A failed reply is not saved server-side, so put the message back in the
     // box for a retry (unless the student has typed something since) and drop
-    // its bubble so the retry does not show it twice.
+    // its bubble so the retry does not show it twice. Says whether it did.
     const restoreMessage = () => {
       if (userBubble) userBubble.remove();
-      if (!chatInput.value) chatInput.value = text;
+      if (chatInput.value) return false;
+      chatInput.value = text;
+      return true;
+    };
+    // Focus goes to the box first: the button that was clicked is about to go.
+    const retrySend = () => {
+      chatInput.focus();
+      if (chatInput.value.trim()) chatForm.requestSubmit();
+    };
+    const failSend = (message) => {
+      // The student has moved to another chat: nothing here is theirs to see or
+      // to get back, and their box belongs to the chat they are in now.
+      if (epoch !== chatEpoch) return;
+      const restored = restoreMessage();
+      // Another actor (a new chat being made) owns the status now; leave it be.
+      if (token !== chatStatusToken) return;
+      // The retry button and the "still in the box" line only make sense if it is.
+      setChatStatus("failed", {
+        detail: endSentence(message) + (restored ? " Your message is still in the box." : ""),
+        retry: restored ? retrySend : null
+      });
     };
 
     try {
@@ -173,40 +214,40 @@
         credentials: "same-origin",
         body: JSON.stringify({
           message: text,
-          session_id: currentSessionId
+          session_id: sentSessionId
         })
       });
       if (!res.ok) {
-        restoreMessage();
-        appendNotice(await describeFailure(res));
+        failSend(await describeFailure(res));
       } else {
         const data = await res.json();
-        if (data.error) restoreMessage();
 
-        if (data.session_title && currentSessionId) {
+        if (data.session_title && sentSessionId) {
           const titleEl = document.querySelector(
-            `#sessionList li[data-session-id="${currentSessionId}"] .session-title`
+            `#sessionList li[data-session-id="${sentSessionId}"] .session-title`
           );
           if (titleEl) titleEl.textContent = data.session_title;
         }
 
-        const quizObj = parseQuizJson(data.model_text);
         if (data.error) {
-          appendNotice(data.model_text || "The tutor could not answer. Please try again.");
-        } else if (quizObj) {
-          activeQuizText = data.model_text;
-          activeQuizObj = quizObj;
-          showQuizCard(quizObj);
-        } else {
-          appendMessage("model", data.model_text || "(no text)");
+          failSend(data.model_text || "The tutor could not answer. Please try again.");
+        } else if (epoch === chatEpoch) {
+          // Ends only this send's own state: while a new chat is being made the
+          // reply still lands in the chat it was for, and the wait carries on.
+          endChatStatus(token);
+          const quizObj = parseQuizJson(data.model_text);
+          if (quizObj) {
+            activeQuizText = data.model_text;
+            activeQuizObj = quizObj;
+            showQuizCard(quizObj);
+          } else {
+            appendMessage("model", data.model_text || "(no text)");
+          }
         }
       }
     } catch (err) {
-      restoreMessage();
-      appendNotice(describeNetworkError(err));
+      failSend(describeNetworkError(err));
     }
-
-    await removeTypingAlert();
   });
 
   // --- Quiz parsing helpers ---
@@ -269,7 +310,7 @@
     quizActive = true;
     quizCard.classList.remove("hidden");
     chatInput.disabled = true;
-    document.getElementById("chat-send-button").disabled = true;
+    sendButton.disabled = true;
     quizForm.innerHTML = "";
 
     Object.entries(quizObj).forEach(([qid, qdata]) => {
@@ -315,7 +356,8 @@
       if (typeof v === "string" && v !== "") answers[qid] = v;
     });
 
-    await showTypingAlert();
+    const token = setChatStatus("thinking");
+    const epoch = chatEpoch;
     try {
       const res = await fetch("{% url 'api_grade_quiz' %}", {
         method: "POST",
@@ -337,7 +379,8 @@
           // The quiz was sent without its answer key; the grade response carries
           // the full one so the read-only view can highlight the correct options.
           const gradedQuizText = data.quiz ? JSON.stringify({ test: data.quiz }) : activeQuizText;
-          if (gradedQuizText && attempt) {
+          // Not into another chat's log if the student has moved on meanwhile.
+          if (gradedQuizText && attempt && epoch === chatEpoch) {
             appendMessage("model", gradedQuizText, attempt);
           }
         }
@@ -346,13 +389,13 @@
     } catch (err) {
       showQuizFeedbackModal(describeNetworkError(err));
     }
-    await removeTypingAlert();
     quizCard.classList.add("hidden");
     quizActive = false;
     activeQuizText = null;
     activeQuizObj = null;
-    chatInput.disabled = false;
-    document.getElementById("chat-send-button").disabled = false;
+    endChatStatus(token);
+    // If the status is another actor's, its state still has to see the quiz is over.
+    applyComposerState();
   });
 
   // Build a quizAttempt shaped like /api/session/<id>/messages/ returns,
@@ -473,27 +516,147 @@
     }
   });
 
-  // --- Typing indicator helpers ---
-  function showTypingAlert() {
-    const alert = document.createElement("p");
-    alert.id = "typing-alert-message";
-    alert.innerHTML = "Your AI tutor is typing...";
-    typingAlertDiv.appendChild(alert);
-    document.getElementById("chat-send-button").disabled = true;
-    // Replies can take a minute or two on a slow machine; say so rather than
-    // leave the student wondering. The request itself is never aborted: the
-    // server would carry on and save a reply the student never saw.
+  // --- Chat status: thinking, getting ready, failed ---
+  // One helper owns the thinking bubble, its two timers, the "getting ready"
+  // bubble, the banner above the composer and the composer's disabled state, so
+  // two states can never show at once. Kinds:
+  //   "idle"          nothing showing; composer on (off while a quiz is open)
+  //   "thinking"      waiting for a reply or a quiz grade; Send off
+  //   "getting-ready" a chat is being prepared; input and Send off
+  //   "failed"        danger banner; options: { title, detail, retry }
+  // Every call starts by clearing whatever the last state put up, and returns a
+  // token for endChatStatus. Requests are never aborted: the server would finish
+  // and save a reply the student never saw.
+  function setChatStatus(kind, options = {}) {
     clearTimeout(slowReplyTimer);
-    slowReplyTimer = setTimeout(() => {
-      alert.textContent = "Still working on it. Replies can take a minute or two.";
-    }, 20000);
+    clearTimeout(longReplyTimer);
+    slowReplyTimer = null;
+    longReplyTimer = null;
+    if (thinkingRow) thinkingRow.remove();
+    if (gettingReadyRow) gettingReadyRow.remove();
+    thinkingRow = null;
+    gettingReadyRow = null;
+    chatBanner.textContent = "";
+    chatStatusLive.textContent = "";
+    chatStatusKind = kind;
+    const token = ++chatStatusToken;
+    applyComposerState();
+
+    if (kind === "thinking") showThinking();
+    else if (kind === "getting-ready") showGettingReady();
+    else if (kind === "failed") showFailureBanner(options);
+    return token;
   }
 
-  function removeTypingAlert() {
-    clearTimeout(slowReplyTimer);
-    const alert = document.getElementById("typing-alert-message");
-    if (alert) typingAlertDiv.removeChild(alert);
-    document.getElementById("chat-send-button").disabled = false;
+  // Back to idle, but only if the status is still the one this token started.
+  function endChatStatus(token) {
+    if (token === chatStatusToken) setChatStatus("idle");
+  }
+
+  // The input and Send follow the status (and an open quiz).
+  function applyComposerState() {
+    const gettingReady = chatStatusKind === "getting-ready";
+    chatInput.disabled = gettingReady || quizActive;
+    sendButton.disabled = gettingReady || chatStatusKind === "thinking" || quizActive;
+    chatInput.placeholder = gettingReady ? "Your tutor is getting ready" : normalPlaceholder;
+  }
+
+  // A tutor-shaped row (avatar + grey bubble) that is never a reply. It is
+  // hidden from the log's live region; #chatStatus says the same thing aloud.
+  function tutorShapedRow(rowClass, bubbleClass) {
+    const row = document.createElement("div");
+    row.className = "flex gap-3 " + rowClass;
+    row.setAttribute("aria-hidden", "true");
+    const avatar = document.createElement("div");
+    avatar.className = "h-8 w-8 rounded-full bg-brand-600 shrink-0";
+    const bubble = document.createElement("div");
+    bubble.className = bubbleClass + " bg-gray-100 rounded-2xl px-4 py-2";
+    row.appendChild(avatar);
+    row.appendChild(bubble);
+    chatLog.appendChild(row);
+    chatLog.scrollTop = chatLog.scrollHeight;
+    return { row, bubble };
+  }
+
+  function showThinking() {
+    const { row, bubble } = tutorShapedRow("chat-thinking", "chat-wait-bubble");
+    const dots = document.createElement("span");
+    dots.className = "chat-dots";
+    for (let i = 0; i < 3; i++) dots.appendChild(document.createElement("i"));
+    const label = document.createElement("span");
+    label.className = "chat-wait-text";
+    label.textContent = "Thinking…";
+    bubble.appendChild(dots);
+    bubble.appendChild(label);
+    thinkingRow = row;
+    chatStatusLive.textContent = "The tutor is thinking.";
+    // Replies can take a minute or two on a slow machine; say so rather than
+    // leave the student wondering.
+    slowReplyTimer = setTimeout(() => {
+      label.textContent = "Still thinking. This one is taking a little longer.";
+      chatStatusLive.textContent = label.textContent;
+    }, 8000);
+    longReplyTimer = setTimeout(() => {
+      const title = "This is taking longer than usual.";
+      const detail = "Your reply will appear here when it is ready. You do not need to refresh.";
+      showBanner("info", title, detail, null);
+      chatStatusLive.textContent = title + " " + detail;
+    }, 30000);
+  }
+
+  function showGettingReady() {
+    const { row, bubble } = tutorShapedRow("chat-getting-ready", "chat-ready-bubble");
+    for (let i = 0; i < 2; i++) {
+      const line = document.createElement("div");
+      line.className = "chat-skeleton";
+      bubble.appendChild(line);
+    }
+    const title = document.createElement("strong");
+    title.className = "chat-ready-title";
+    title.textContent = "Getting your tutor ready…";
+    const detail = document.createElement("span");
+    detail.textContent = "The first chat of the day can take up to a minute. You do not need to refresh.";
+    bubble.appendChild(title);
+    bubble.appendChild(detail);
+    gettingReadyRow = row;
+    chatStatusLive.textContent = title.textContent + " " + detail.textContent;
+  }
+
+  function showFailureBanner(options) {
+    showBanner(
+      "danger",
+      options.title || "The tutor did not answer.",
+      options.detail || "",
+      options.retry || null
+    );
+  }
+
+  // Title and detail are set as text: the detail can be the server's words.
+  function showBanner(tone, title, detail, retry) {
+    const box = document.createElement("div");
+    box.className = "chat-banner chat-banner--" + tone;
+    if (tone === "danger") box.setAttribute("role", "alert");
+    const body = document.createElement("div");
+    const strong = document.createElement("strong");
+    strong.textContent = title;
+    body.appendChild(strong);
+    if (detail) body.appendChild(document.createTextNode(detail));
+    if (retry) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "chat-banner-btn";
+      button.textContent = "Try again";
+      button.addEventListener("click", retry);
+      body.appendChild(button);
+    }
+    box.appendChild(body);
+    chatBanner.appendChild(box);
+  }
+
+  // Failure details are short sentences, but the server's own may lack a full stop.
+  function endSentence(text) {
+    const t = String(text || "").trim();
+    return /[.!?…]$/.test(t) ? t : t + ".";
   }
 
   // --- Failure messages ---
@@ -538,7 +701,10 @@
         renderTutorReply(div, text || "");
       }
     }
-    chatLog.appendChild(div);
+    // A message that lands while a status row is showing (a reply for the open
+    // chat, while a new chat is being made) goes above that row.
+    const statusRow = thinkingRow || gettingReadyRow;
+    chatLog.insertBefore(div, statusRow && statusRow.parentNode === chatLog ? statusRow : null);
     chatLog.scrollTop = chatLog.scrollHeight;
     return div;
   }
@@ -559,21 +725,6 @@
     if (source) column.appendChild(citationChip(source));
     row.appendChild(avatar);
     row.appendChild(column);
-  }
-
-  // A problem message, deliberately unlike a tutor bubble (no avatar, full
-  // width, amber) so a failure is never mistaken for something the tutor said.
-  function appendNotice(text) {
-    const div = document.createElement("div");
-    div.className = "chat-notice w-full bg-amber-50 border border-amber-300 text-amber-900 rounded-xl px-4 py-2 text-sm";
-    const glyph = document.createElement("span");
-    glyph.setAttribute("aria-hidden", "true");
-    glyph.textContent = "⚠ ";
-    div.appendChild(glyph);
-    div.appendChild(document.createTextNode(String(text || "")));
-    chatLog.appendChild(div);
-    chatLog.scrollTop = chatLog.scrollHeight;
-    return div;
   }
 
   // --- Markdown + LaTeX rendering ---
@@ -732,6 +883,8 @@
     li.addEventListener("click", (e) => {
       if (e.target.classList.contains("rename-btn")) return;
       if (e.target.classList.contains("delete-btn")) return;
+      // The chat that is already open stays as it is: no reload.
+      if (String(session.id) === String(currentSessionId)) return;
       loadSessionMessages(session.id);
     });
     return li;
@@ -757,7 +910,29 @@
   }
 
   // --- New Session button ---
-  document.getElementById("newSession").addEventListener("click", async () => {
+  newSessionButton.addEventListener("click", startNewChat);
+
+  // The old chat stays on screen, and its pending reply can still land in it,
+  // until the new one is ready: only then does the open chat change (and the
+  // epoch with it). A failure leaves the student where they were, with a banner.
+  async function startNewChat() {
+    if (creatingChat) return;
+    creatingChat = true;
+    newSessionButton.disabled = true;
+    const epoch = chatEpoch;
+    const token = setChatStatus("getting-ready");
+    const fail = (detail) => {
+      // Moved to another chat, or another actor has the status: show nothing.
+      if (epoch !== chatEpoch || token !== chatStatusToken) return;
+      setChatStatus("failed", {
+        title: "Could not start a new chat.",
+        detail: endSentence(detail),
+        retry: () => {
+          chatLog.focus();
+          startNewChat();
+        }
+      });
+    };
     try {
       const res = await fetch("{% url 'api_new_session' %}", {
         method: "POST",
@@ -771,30 +946,36 @@
         )
       });
       if (!res.ok) {
-        // The server explains itself in JSON ({"error": ...}); show that rather
-        // than the raw body.
-        const body = await res.text();
-        let message = body;
-        try {
-          message = JSON.parse(body).error || body;
-        } catch (_) {}
-        throw new Error(message);
+        // The server explains itself in JSON ({"error": ...}); describeFailure
+        // shows that rather than the raw body.
+        fail(await describeFailure(res));
+        return;
       }
       const data = await res.json();
-      currentSessionId = data.id;
 
       const li = renderSessionListItem({ id: data.id, title: data.title });
       document.getElementById("sessionList").prepend(li);
+      // The student opened another chat while this one was being made: it is in
+      // the list for later, but the open chat stays as it is.
+      if (epoch !== chatEpoch) return;
+      // Committed: from here on the new chat is the open one.
+      chatEpoch++;
+      currentSessionId = data.id;
       markActiveSession(data.id);
       showCurriculumNotice(data.curriculum_notice);
 
       chatLog.innerHTML = "";
+      firstChatShown = true;
+      setChatStatus("idle");
       const initial = data.model_text || `Session created: ${data.title}`;
       appendMessage("model", initial);
     } catch (err) {
-      alert("Create session failed: " + err.message);
+      fail(describeNetworkError(err));
+    } finally {
+      creatingChat = false;
+      newSessionButton.disabled = false;
     }
-  });
+  }
 
   // --- Load sessions on page load ---
   // Opened for one class (?section=, from a class's "Try this class's tutor"
@@ -808,7 +989,7 @@
       openable = openable.filter(li => li.dataset.sectionId === String(preselectedSectionId));
     }
     if (openable.length === 0) {
-      document.getElementById("newSession").click();
+      startNewChat();
     } else {
       const firstSessionId = openable[0].dataset.sessionId;
       currentSessionId = firstSessionId;
@@ -832,7 +1013,12 @@
 
       if (res.ok) {
         e.target.closest("li").remove();
-        chatLog.innerHTML = "";
+        // Deleting some other chat leaves the open one alone.
+        if (id === String(currentSessionId)) {
+          chatLog.innerHTML = "";
+          chatEpoch++;
+          setChatStatus("idle");
+        }
       }
     }
   });
@@ -883,6 +1069,8 @@
   // --- Load messages for a session ---
   async function loadSessionMessages(sessionId) {
     currentSessionId = sessionId;
+    const epoch = ++chatEpoch;
+    const load = ++loadSeq;
     markActiveSession(sessionId);
     // Busy while old history is re-rendered, so a screen reader does not read
     // it out as if it were new replies.
@@ -890,6 +1078,21 @@
     chatLog.innerHTML = "";
     quizAttempts = [];
     quizAttemptIndex = 0;
+    // Clears a thinking bubble, a banner or a half-open load from the chat
+    // being left. Only the very first load shows the skeleton: opening another
+    // chat from the list is quick and keeps the composer on.
+    let token = setChatStatus(firstChatShown ? "idle" : "getting-ready");
+    // Focus goes to the log first: the button that was clicked is about to go.
+    const retry = () => {
+      chatLog.focus();
+      loadSessionMessages(sessionId);
+    };
+    // Failures show only for the chat still open and only if this load still
+    // owns the status (a new chat being made owns it otherwise).
+    const failLoad = (detail) => {
+      if (epoch !== chatEpoch || token !== chatStatusToken) return;
+      setChatStatus("failed", { detail, retry });
+    };
 
     try {
       const res = await fetch(`/api/session/${sessionId}/messages/`, {
@@ -897,14 +1100,17 @@
         credentials: "same-origin"
       });
       if (!res.ok) {
-        appendNotice(await describeFailure(res));
+        failLoad(await describeFailure(res));
         return;
       }
       const data = await res.json();
+      if (epoch !== chatEpoch) return;
       quizAttempts = Array.isArray(data.quiz_attempts) ? data.quiz_attempts : [];
       showCurriculumNotice(data.curriculum_notice);
 
       if (data.messages && data.messages.length > 0) {
+        firstChatShown = true;
+        endChatStatus(token);
         data.messages.forEach(msg => {
           let attempt = null;
           if (msg.role !== "user") {
@@ -922,6 +1128,7 @@
       // api_session_init, not api_init: it persists the system prompt and the
       // greeting against this session, so the next api_chat call rebuilds the
       // full history from the DB instead of starting the model from nothing.
+      if (token === chatStatusToken) token = setChatStatus("getting-ready");
       const initRes = await fetch(`/api/session/${sessionId}/init/`, {
         method: "POST",
         headers: {
@@ -932,17 +1139,21 @@
         body: JSON.stringify({})
       });
       if (!initRes.ok) {
-        appendNotice(await describeFailure(initRes));
+        failLoad(await describeFailure(initRes));
         return;
       }
 
       const initData = await initRes.json();
+      if (epoch !== chatEpoch) return;
       showCurriculumNotice(initData.curriculum_notice);
+      firstChatShown = true;
+      endChatStatus(token);
       appendMessage("model", initData.model_text || "(no text)");
     } catch (err) {
-      appendNotice(describeNetworkError(err));
+      failLoad(describeNetworkError(err));
     } finally {
-      chatLog.setAttribute("aria-busy", "false");
+      // A newer load has marked the log busy itself and will clear it.
+      if (load === loadSeq) chatLog.setAttribute("aria-busy", "false");
     }
   }
 

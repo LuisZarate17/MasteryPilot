@@ -41,3 +41,151 @@
 .tutor-cite b {
   font-weight: 700;
 }
+
+/* Waiting, getting ready and failure (see setChatStatus in chat.html). */
+
+/* "Thinking" bubble: three dots and a line of text. */
+.chat-wait-bubble {
+  color: #465066;
+}
+
+.chat-dots {
+  display: inline-flex;
+  gap: 5px;
+  vertical-align: middle;
+  margin-right: 0.5rem;
+}
+
+.chat-dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #5f6b80;
+  animation: chat-bounce 1.2s infinite ease-in-out;
+}
+
+.chat-dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.chat-dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes chat-bounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.5; }
+  30% { transform: translateY(-4px); opacity: 1; }
+}
+
+/* "Getting your tutor ready" bubble: two grey skeleton lines and a note. */
+.chat-ready-bubble {
+  flex: 1;
+  max-width: 75%;
+  color: #465066;
+}
+
+.chat-ready-title {
+  display: block;
+  color: #1a2233;
+}
+
+.chat-skeleton {
+  height: 1rem;
+  margin: 0.25rem 0 0.5rem;
+  border-radius: 0.25rem;
+  background: linear-gradient(90deg, #e3e5ec 25%, #d2d6e0 50%, #e3e5ec 75%);
+  background-size: 200% 100%;
+  animation: chat-shimmer 1.4s linear infinite;
+}
+
+.chat-skeleton + .chat-skeleton {
+  width: 60%;
+}
+
+@keyframes chat-shimmer {
+  to { background-position: -200% 0; }
+}
+
+/* Still, not moving, for anyone who asks for less motion. */
+@media (prefers-reduced-motion: reduce) {
+  .chat-dots i,
+  .chat-skeleton {
+    animation: none;
+  }
+  .chat-dots i {
+    opacity: 0.8;
+  }
+}
+
+/* The slot between the log and the composer. Empty means nothing, so it takes
+   no room. */
+#chatBanner {
+  padding: 0 0.75rem;
+}
+
+#chatBanner:empty {
+  display: none;
+}
+
+.chat-banner {
+  display: flex;
+  margin-top: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid;
+  border-left-width: 4px;
+  border-radius: 0.5rem;
+  color: #1a2233;
+  font-size: 0.9375rem;
+  line-height: 1.4;
+}
+
+.chat-banner--danger {
+  border-color: #b3261e;
+  background: #fcebe9;
+}
+
+.chat-banner--info {
+  border-color: #0d5560;
+  background: #e2f2f3;
+}
+
+.chat-banner strong {
+  display: block;
+}
+
+.chat-banner-btn {
+  display: block;
+  margin-top: 0.5rem;
+  min-height: 2.25rem;
+  padding: 0 0.75rem;
+  border: 1px solid #3546c4;
+  border-radius: 0.5rem;
+  background: #3546c4;
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chat-banner-btn:hover {
+  background: #27348f;
+  border-color: #27348f;
+}
+
+.chat-banner-btn:focus-visible {
+  outline: 3px solid #b4530a;
+  outline-offset: 2px;
+}
+
+/* Send is disabled while the tutor is thinking or getting ready; without this
+   it looked as live as ever. */
+#chat-send-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* The New button, while a new chat is being made (a second click would do nothing). */
+#newSession:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  text-decoration: none;
+}

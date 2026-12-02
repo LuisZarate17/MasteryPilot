@@ -1147,8 +1147,10 @@ class FailedReplyTests(MasteryPilotTestCase):
             Path(__file__).resolve().parents[1] / "templates" / "chat.html"
         ).read_text(encoding="utf-8")
 
-        self.assertIn("if (data.error) restoreMessage();", source)
-        self.assertIn("if (!chatInput.value) chatInput.value = text;", source)
+        self.assertIn("failSend(data.model_text ||", source)
+        self.assertIn("const restored = restoreMessage();", source)
+        self.assertIn("if (chatInput.value) return false;", source)
+        self.assertIn("chatInput.value = text;", source)
         self.assertIn("return div;", source)
 
     def assert_an_empty_reply_is_an_error(self, reply):
