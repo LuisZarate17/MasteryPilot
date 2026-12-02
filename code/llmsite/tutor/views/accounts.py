@@ -7,14 +7,15 @@ from django.contrib.auth.decorators import login_required, user_passes_test
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Prefetch, Q, Sum
+from django.db.models import Max, Prefetch, Q, Sum
 from django.http import Http404
 from django.shortcuts import redirect, render
+from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
 from ..forms import SignupForm
 from ..models import (
-    AdminProfile, Course, CurriculumFile, Enrollment, Quiz, School, SchoolAdminProfile, Section,
+    AdminProfile, Chat, Course, CurriculumFile, Enrollment, Quiz, School, SchoolAdminProfile, Section,
     StudentProfile, TeacherProfile,
 )
 from ..utils import (
@@ -27,6 +28,18 @@ from .curriculum import _refresh_after_files_deleted
 # Fewest graded questions before a low quiz average flags a student for
 # intervention; one wrong answer on a one-question quiz is not a trend.
 MIN_GRADED_QUESTIONS_FOR_FLAG = 5
+
+# A student's standing in one class, worst first. "support" and "checkin" are
+# the two that flag a student; "thin" and "none" mean there is too little quiz
+# evidence to judge either way.
+ROSTER_BANDS = ("support", "checkin", "ok", "thin", "none")
+ROSTER_LABELS = {
+    "support": "Needs support",
+    "checkin": "Check in",
+    "ok": "On track",
+    "thin": "Not enough data yet",
+    "none": "No quizzes yet",
+}
 
 
 def _split_full_name(full_name: str) -> tuple[str, str, str]:
@@ -74,6 +87,165 @@ def _school_from_post(raw):
         return School.objects.get(id=int(raw)), True
     except (ValueError, School.DoesNotExist):
         return None, False
+
+
+def _roster_band(graded_questions, average):
+    # Every question is worth one point, so possible_pts is the number of
+    # questions the student has been graded on. A handful of answers is too
+    # little evidence to flag anyone.
+    if graded_questions <= 0:
+        return "none"
+    if graded_questions < MIN_GRADED_QUESTIONS_FOR_FLAG:
+        return "thin"
+    if average < 0.5:
+        return "support"
+    if average < 0.7:
+        return "checkin"
+    return "ok"
+
+
+def _roster_percent(average, band):
+    """The average as a whole percent, never rounded across the line its badge is on."""
+    if average is None:
+        return None
+    percent = int(average * 100 + 0.5)
+    if band == "support":
+        return min(percent, 49)
+    if band == "checkin":
+        return min(percent, 69)
+    return percent
+
+
+def _last_active_text(moment, today):
+    """"Today", "Yesterday", "N days ago" or "Never", by the site's calendar days."""
+    if moment is None:
+        return "Never"
+    days = (today - timezone.localdate(moment)).days
+    if days <= 0:
+        return "Today"
+    if days == 1:
+        return "Yesterday"
+    return f"{days} days ago"
+
+
+def _plural(count, singular, plural=None):
+    return f"{count} {singular if count == 1 else plural or singular + 's'}"
+
+
+def _build_roster(user, teacher_profile, students):
+    """What a teacher's Students section shows, from two queries.
+
+    One entry per (student, class the teacher teaches): graded questions,
+    quiz average, last chat and a band. Only students with at least one of
+    the teacher's classes are on it; the rest of an admin's students are not.
+    Only chats the teacher may read count (teacher_sessions), so another
+    teacher's class never leaks in. *students* carry `shown_enrollments`, as
+    dashboard_page prefetches them.
+    """
+    sessions = teacher_sessions(user)
+    totals = {
+        (row["session__owner"], row["session__section"]): row
+        for row in Quiz.objects.filter(session__in=sessions, status="graded")
+        .order_by()
+        .values("session__owner", "session__section")
+        .annotate(possible=Sum("possible_pts"), earned=Sum("earned_pts"))
+    }
+    last_chat = {
+        (row["session__owner"], row["session__section"]): row["last"]
+        for row in Chat.objects.filter(session__in=sessions, role="user")
+        .order_by()
+        .values("session__owner", "session__section")
+        .annotate(last=Max("created_at"))
+    }
+
+    today = timezone.localdate()
+    band_rank = {band: rank for rank, band in enumerate(ROSTER_BANDS)}
+    rows = []
+    for profile in students:
+        classes = []
+        for enrollment in profile.shown_enrollments:
+            section = enrollment.section
+            if section.teacher_id != teacher_profile.pk:
+                continue
+            key = (profile.user_id, section.pk)
+            row = totals.get(key)
+            questions = int(row["possible"] or 0) if row else 0
+            average = row["earned"] / row["possible"] if questions else None
+            band = _roster_band(questions, average)
+            last = last_chat.get(key)
+            classes.append({
+                "section": section,
+                "class_name": section.course.name,
+                "questions": questions,
+                "average": average,
+                "percent": _roster_percent(average, band),
+                "band": band,
+                "label": ROSTER_LABELS[band],
+                "last_active": last,
+                "last_active_text": _last_active_text(last, today),
+            })
+        if not classes:
+            # Visible only through being a school or district admin: not
+            # this teacher's student, so not on the roster.
+            continue
+        classes.sort(key=lambda c: (band_rank[c["band"]], c["class_name"].casefold()))
+        moments = [c["last_active"] for c in classes if c["last_active"] is not None]
+        last_active = max(moments) if moments else None
+        rows.append({
+            "profile": profile,
+            "name": str(profile),
+            "classes": classes,
+            "worst_band": classes[0]["band"],
+            "last_active_text": _last_active_text(last_active, today),
+        })
+    rows.sort(key=lambda r: (band_rank[r["worst_band"]], r["name"].casefold()))
+
+    flagged = [
+        (row, c) for row in rows for c in row["classes"] if c["band"] in ("support", "checkin")
+    ]
+    cards = sorted(
+        flagged,
+        key=lambda rc: (band_rank[rc[1]["band"]], rc[1]["average"], rc[0]["name"].casefold()),
+    )
+    intervention_list = sorted(
+        (
+            (row["profile"], 1 if c["band"] == "support" else 0, c["questions"], c["section"])
+            for row, c in flagged
+        ),
+        key=lambda e: (str(e[0]).casefold(), e[3].course.name.casefold()),
+    )
+
+    # Counted per student: any flagged class makes the student "may need a
+    # check-in"; otherwise a thin class makes them "without enough".
+    check_in = sum(1 for r in rows if r["worst_band"] in ("support", "checkin"))
+    thin = sum(
+        1 for r in rows
+        if r["worst_band"] not in ("support", "checkin") and any(c["band"] == "thin" for c in r["classes"])
+    )
+    untried = sum(1 for r in rows if r["classes"] and all(c["band"] == "none" for c in r["classes"]))
+    judged = sum(
+        1 for r in rows if any(c["band"] not in ("thin", "none") for c in r["classes"])
+    )
+    total = len(rows)
+    summary = (
+        f"{_plural(total, 'student')} · {check_in} may need a check-in"
+        f" · {thin} without enough quiz answers yet"
+        f" · {untried} {'has' if untried == 1 else 'have'} not taken a quiz"
+    )
+    all_clear = (
+        f"No one is below the check-in line. {judged} of {_plural(total, 'student')} "
+        f"{'has' if judged == 1 else 'have'} enough quiz answers to judge."
+    )
+    return {
+        "rows": rows,
+        "cards": [{"row": row, "klass": c} for row, c in cards],
+        "intervention_list": intervention_list,
+        "min_questions": MIN_GRADED_QUESTIONS_FOR_FLAG,
+        "check_in_count": check_in,
+        "nav_label": f"{check_in} {'needs' if check_in == 1 else 'need'} attention",
+        "summary": summary,
+        "all_clear": all_clear,
+    }
 
 
 def signup(request):
@@ -145,50 +317,24 @@ def dashboard_page(request):
             .order_by("course__school__name", "course__name")
         )
 
-    # The intervention list is for teachers, and is worked out per class from
-    # the chats in the teacher's own sections: one student can be fine in one
-    # class and failing in another. Admins who don't teach get none; they open
-    # a student's progress page instead.
+    # The roster is for teachers, and is worked out per class from the chats in
+    # the teacher's own sections: one student can be fine in one class and
+    # failing in another. Admins who don't teach get none; they open a
+    # student's progress page instead.
     intervention_list = []
     intervention_alert = False
+    roster = None
+    all_students_heading = ""
     if is_teacher_flag:
-        per_class = (
-            Quiz.objects.filter(session__in=teacher_sessions(request.user), status="graded")
-            .order_by()
-            .values("session__owner", "session__section")
-            .annotate(possible=Sum("possible_pts"), earned=Sum("earned_pts"))
-        )
-        flagged = []
-        for row in per_class:
-            # Every question is worth one point, so possible_pts is the number
-            # of questions the student has been graded on. A handful of answers
-            # is too little evidence to flag anyone.
-            graded_questions = int(row["possible"] or 0)
-            if graded_questions < MIN_GRADED_QUESTIONS_FOR_FLAG:
-                continue
-            average = row["earned"] / row["possible"]
-            if average < 0.7:
-                flagged.append((row["session__owner"], row["session__section"],
-                                1 if average < 0.5 else 0, graded_questions))
-
-        profiles = {
-            p.user_id: p
-            for p in StudentProfile.objects.select_related("user")
-            .filter(user_id__in={owner for owner, *_ in flagged})
-        }
-        sections_by_id = {
-            s.pk: s
-            for s in Section.objects.select_related("course", "teacher__user")
-            .filter(pk__in={section for _, section, *_ in flagged})
-        }
-        for owner, section, level, graded_questions in flagged:
-            if owner in profiles:
-                intervention_list.append(
-                    (profiles[owner], level, graded_questions, sections_by_id[section])
-                )
-        intervention_list.sort(key=lambda e: (str(e[0]).casefold(), e[3].course.name.casefold()))
+        students = list(students)
+        roster = _build_roster(request.user, teacher_profile, students)
+        intervention_list = roster["intervention_list"]
         intervention_alert = any(level == 1 for _, level, _, _ in intervention_list)
-
+        # A teacher who is also an admin keeps the whole-student table below the roster.
+        if is_admin_flag:
+            all_students_heading = "All students"
+        elif school_admin_school(request.user) is not None:
+            all_students_heading = "All students in your school"
 
     context = {
         "intervention_alert": intervention_alert,
@@ -197,6 +343,8 @@ def dashboard_page(request):
         "students": students,
         "intervention_list": intervention_list,
         "shows_intervention": is_teacher_flag,
+        "roster": roster,
+        "all_students_heading": all_students_heading,
         "library_courses": library_courses,
         "library_sections": library_sections,
         # For the "Try your class's tutor" link: staff who teach a section.

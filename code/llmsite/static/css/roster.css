@@ -1,0 +1,208 @@
+/* Teacher roster on the dashboard (see views/accounts.py _build_roster).
+   Plain CSS because app.css is a purged Tailwind build that only holds the
+   classes the templates already use. Every badge pairs an icon with a word, so
+   colour is never the only signal. */
+
+.roster-summary {
+  margin: 0.25rem 0 1.25rem;
+  font-size: 0.875rem;
+  color: #4b5563;
+}
+
+.roster-count {
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 0 0.5rem;
+  border-radius: 9999px;
+  background: #b42318;
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.25rem;
+}
+
+/* The "May need a check-in" panel and its cards. */
+.roster-panel {
+  margin-bottom: 1.5rem;
+  padding: 1rem;
+  border: 1px solid #fedf89;
+  border-radius: 0.875rem;
+  background: #fffaeb;
+}
+
+.roster-panel--clear {
+  margin-top: 0;
+  font-size: 0.875rem;
+  color: #4b5563;
+  border-color: #e5e7eb;
+  background: #f9fafb;
+}
+
+.roster-panel-title {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: #111827;
+}
+
+.roster-panel-note {
+  margin: 0.125rem 0 0.75rem;
+  font-size: 0.8125rem;
+  color: #4b5563;
+}
+
+.roster-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18.75rem), 1fr));
+  gap: 0.75rem;
+}
+
+.roster-card {
+  min-width: 0;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 0.75rem;
+  background: #fff;
+}
+
+.roster-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.roster-name {
+  font-weight: 600;
+  color: #111827;
+}
+
+.roster-class {
+  font-size: 0.8125rem;
+  color: #6b7280;
+}
+
+.roster-card-nums {
+  margin: 0.5rem 0 0.625rem;
+  font-size: 0.875rem;
+  color: #4b5563;
+}
+
+.roster-card-links {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.roster-link {
+  padding: 0.375rem 0.625rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 0.625rem;
+  background: #fff;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #111827;
+  text-decoration: none;
+}
+
+.roster-link:hover {
+  background: #f9fafb;
+}
+
+.roster-link--primary {
+  border-color: #3f51d7;
+  background: #3f51d7;
+  color: #fff;
+}
+
+.roster-link--primary:hover {
+  background: #2f3dad;
+}
+
+/* Badges: icon plus word. Colour pairs are all above 4.5:1. */
+.roster-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  padding: 0.125rem 0.5625rem;
+  border: 1px solid;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.roster-badge svg {
+  flex-shrink: 0;
+  width: 0.8125rem;
+  height: 0.8125rem;
+}
+
+.roster-badge--support { color: #b42318; background: #fef3f2; border-color: #fecdca; }
+.roster-badge--checkin { color: #93370d; background: #fffaeb; border-color: #fedf89; }
+.roster-badge--ok { color: #067647; background: #ecfdf3; border-color: #abefc6; }
+.roster-badge--thin,
+.roster-badge--none { color: #4b5563; background: #f2f4f7; border-color: #e5e7eb; font-weight: 600; }
+
+/* The table. */
+.roster-sub {
+  font-size: 0.75rem;
+  color: #6b7280;
+}
+
+.roster-classline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  padding: 0.125rem 0;
+}
+
+.roster-class-name {
+  color: #374151;
+}
+
+.roster-nums {
+  font-size: 0.75rem;
+  color: #4b5563;
+}
+
+.roster-footnote {
+  margin-top: 0.625rem;
+  font-size: 0.75rem;
+  color: #6b7280;
+}
+
+/* Phone width: stack each row so nothing scrolls sideways. */
+@media (max-width: 48rem) {
+  .roster-table thead {
+    display: none;
+  }
+
+  .roster-table,
+  .roster-table tbody,
+  .roster-table tr,
+  .roster-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .roster-table tr {
+    padding: 0.625rem 0.75rem;
+  }
+
+  .roster-table td {
+    padding: 0.1875rem 0;
+    text-align: left;
+  }
+
+  .roster-table td.roster-actions {
+    padding-top: 0.5rem;
+  }
+
+  .roster-table td[data-label]::before {
+    content: attr(data-label) ": ";
+    font-size: 0.75rem;
+    color: #6b7280;
+  }
+}

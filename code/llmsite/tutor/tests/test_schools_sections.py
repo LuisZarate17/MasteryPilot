@@ -548,9 +548,9 @@ class DashboardEnrolmentVisibilityTests(SchoolsWorldMixin, MasteryPilotTestCase)
         response, ids = self.shown(self.mr_b, self.ada)
 
         self.assertEqual(ids, {self.b_biology.pk})
-        self.assertContains(response, "Biology \u2014 Mr. B")
+        self.assertContains(response, '<span class="roster-class-name">Biology</span>')
         self.assertNotContains(response, "Ms. A")
-        self.assertNotContains(response, "Algebra 1 —")
+        self.assertNotContains(response, "Algebra 1")
 
     def test_the_other_teacher_sees_the_other_side(self):
         response, ids = self.shown(self.ms_a, self.ada)
