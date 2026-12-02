@@ -1,6 +1,11 @@
 {% extends "base.html" %}
+{% load static %}
 
 {% block title %}Dashboard · MasteryPilot{% endblock %}
+
+{% block head %}
+{% if roster %}<link rel="stylesheet" href="{% static 'css/roster.css' %}">{% endif %}
+{% endblock %}
 
 {% block content %}
 <div class="grid lg:grid-cols-[240px_minmax(0,1fr)] gap-6">
@@ -18,7 +23,8 @@
           <button
             class="w-full text-left p-2 rounded-lg bg-gray-100 font-medium text-gray-900"
             data-section="students">
-            Students
+            Students{% if roster and roster.check_in_count %}
+            <span class="roster-count" role="img" aria-label="{{ roster.nav_label }}">{{ roster.check_in_count }}</span>{% endif %}
           </button>
         </li>
         <li>
@@ -28,15 +34,6 @@
             Libraries
           </button>
         </li>
-        {% if shows_intervention %}
-        <li>
-          <button
-            class="w-full text-left p-2 rounded-lg hover:bg-gray-50 text-gray-700"
-            data-section="intervention">
-            Intervention{% if intervention_alert %} ⚠️{% endif %}
-          </button>
-        </li>
-        {% endif %}
         {% if is_admin %}
         <li>
           <button
@@ -85,7 +82,101 @@
       </div>
 
       <!-- Students section -->
-      <div id="section-students" class="space-y-6 hidden"><div>
+      <div id="section-students" class="space-y-6 hidden">
+        {% if roster %}
+        <div id="roster">
+          <p id="roster-summary" class="roster-summary">{{ roster.summary }}</p>
+
+          {% if roster.rows %}
+          {% if roster.cards %}
+          <section id="roster-panel" class="roster-panel" aria-labelledby="roster-panel-title">
+            <h4 id="roster-panel-title" class="roster-panel-title">May need a check-in</h4>
+            <p class="roster-panel-note">Based on quiz averages only, once a student has at least {{ roster.min_questions }} graded questions in a class. Read the chats before you decide.</p>
+            <div class="roster-cards">
+              {% for card in roster.cards %}
+              <div class="roster-card">
+                <div class="roster-card-top">
+                  <span><span class="roster-name">{{ card.row.name }}</span> <span class="roster-class">&middot; {{ card.klass.class_name }}</span></span>
+                  {% include "_roster_badge.html" with band=card.klass.band label=card.klass.label %}
+                </div>
+                <p class="roster-card-nums">Quiz average <b>{{ card.klass.percent }}%</b> across {{ card.klass.questions }} question{{ card.klass.questions|pluralize }} &middot; last active {{ card.klass.last_active_text|lower }}</p>
+                <div class="roster-card-links">
+                  <a class="roster-link roster-link--primary" href="{% url 'chat_history' %}?student_id={{ card.row.profile.user.id }}">Read chats</a>
+                  <a class="roster-link" href="{% url 'progress_detail' %}?student_id={{ card.row.profile.user.id }}">Progress</a>
+                </div>
+              </div>
+              {% endfor %}
+            </div>
+          </section>
+          {% else %}
+          <p id="roster-panel" class="roster-panel roster-panel--clear">{{ roster.all_clear }}</p>
+          {% endif %}
+          {% endif %}
+
+          <div class="border rounded-xl overflow-hidden">
+            <table id="roster-table" class="roster-table min-w-full text-sm">
+              <thead class="bg-gray-50 text-gray-600">
+                <tr>
+                  <th class="px-4 py-2 text-left font-medium">Student</th>
+                  <th class="px-4 py-2 text-left font-medium">Classes</th>
+                  <th class="px-4 py-2 text-left font-medium">Last active</th>
+                  <th class="px-4 py-2 text-right font-medium">Actions</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100">
+                {% for row in roster.rows %}
+                  <tr class="roster-row">
+                    <td class="px-4 py-2">
+                      <span class="roster-name">{{ row.name }}</span>
+                      <div class="roster-sub">{{ row.profile.user.email }}{% if row.profile.user.email and row.profile.grade %} &middot; {% endif %}{% if row.profile.grade %}Grade {{ row.profile.grade }}{% endif %}</div>
+                    </td>
+                    <td class="px-4 py-2" data-label="Classes">
+                      {% for c in row.classes %}
+                        <div class="roster-classline">
+                          <span class="roster-class-name">{{ c.class_name }}</span>
+                          {% include "_roster_badge.html" with band=c.band label=c.label %}
+                          {% if c.band != "none" %}<span class="roster-nums">{{ c.percent }}% &middot; {{ c.questions }}&nbsp;q</span>{% endif %}
+                        </div>
+                      {% empty %}
+                        <span class="roster-sub">&mdash;</span>
+                      {% endfor %}
+                    </td>
+                    <td class="px-4 py-2 text-gray-600" data-label="Last active">
+                      {{ row.last_active_text }}
+                    </td>
+                    <td class="px-4 py-2 text-right space-x-2 roster-actions">
+                      <button
+                        type="button"
+                        class="inline-flex items-center rounded-lg border px-3 py-1 text-xs font-semibold hover:bg-gray-50 chat-history-btn"
+                        data-role="student"
+                        data-student-id="{{ row.profile.user.id }}">
+                        Chat History
+                      </button>
+                      <button
+                        type="button"
+                        class="inline-flex items-center rounded-lg border px-3 py-1 text-xs font-semibold hover:bg-gray-50 view-progress-btn"
+                        data-role="student"
+                        data-user-id="{{ row.profile.user.id }}">
+                        View Progress
+                      </button>
+                    </td>
+                  </tr>
+                {% empty %}
+                  <tr>
+                    <td colspan="4" class="px-4 py-3 text-center text-gray-400">
+                      No students found.
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <p id="roster-footnote" class="roster-footnote">Quiz answer keys are AI-written and occasionally wrong.</p>
+        </div>
+        {% endif %}
+        {% if not roster or all_students_heading %}
+        <div>
+          {% if all_students_heading %}<h3 class="text-base font-semibold text-gray-900 mb-2">{{ all_students_heading }}</h3>{% endif %}
           <div class="border rounded-xl overflow-hidden">
             <table class="min-w-full text-sm">
               <thead class="bg-gray-50 text-gray-600">
@@ -140,62 +231,8 @@
             </table>
           </div>
         </div>
+        {% endif %}
       </div>
-      
-      <!-- Intervention section -->
-      {% if shows_intervention %}
-      <div id="section-intervention" class="space-y-6 hidden">
-        <div class="border rounded-xl overflow-hidden">
-          <table class="min-w-full text-sm">
-            <thead class="bg-gray-50 text-gray-600">
-              <tr>
-                <th class="px-4 py-2 text-left font-medium">Name</th>
-                <th class="px-4 py-2 text-left font-medium">Class</th>
-                <th class="px-4 py-2 text-center font-medium">Status</th>
-                <th class="px-4 py-2 text-right font-medium">Actions</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-100">
-              {% for s, i, n, section in intervention_list %}
-                <tr>
-                  <td class="px-4 py-2">
-                    {{ s.display_name|default:s.user.get_full_name|default:s.user.username }}
-                  </td>
-                  <td class="px-4 py-2 text-gray-600">
-                    {{ section.course.name }} — {{ section.teacher }}
-                  </td>
-                  <td class="px-4 py-2 text-center text-gray-600">
-                    {% if i == 0 %} Struggling {% elif i == 1 %} Failing {% endif %} · {{ n }} question{{ n|pluralize }}
-                  </td>
-                  <td class="px-4 py-2 text-right space-x-2">
-                    <button
-                      type="button"
-                      class="inline-flex items-center rounded-lg border px-3 py-1 text-xs font-semibold hover:bg-gray-50 chat-history-btn"
-                      data-role="student"
-                      data-student-id="{{ s.user.id }}">
-                      Chat History
-                    </button>
-                    <button
-                      type="button"
-                      class="inline-flex items-center rounded-lg border px-3 py-1 text-xs font-semibold hover:bg-gray-50 view-progress-btn"
-                      data-role="student"
-                      data-user-id="{{ s.user.id }}">
-                      View Progress
-                    </button>
-                  </td>
-                </tr>
-              {% empty %}
-                <tr>
-                  <td colspan="4" class="px-4 py-3 text-center text-gray-400">
-                    No students found.
-                  </td>
-                </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-      </div>
-      {% endif %}
 
       <!-- Libraries section -->
       <div id="section-curriculum" class="space-y-6 hidden">
@@ -840,7 +877,6 @@
     const sections = {
       "default": document.getElementById("section-default"),
       "students": document.getElementById("section-students"),
-      {% if shows_intervention %}"intervention": document.getElementById("section-intervention"),{% endif %}
       "curriculum": document.getElementById("section-curriculum"),
       "export": document.getElementById("section-export"),
       "accounts": document.getElementById("section-accounts"),
@@ -857,14 +893,17 @@
       title = "Accounts";
       subtitle = "Manage teacher, admin, and student accounts.";
     } else if (sectionKey === "students") {
+      {% if roster %}
+      // The roster's summary line sits right under this heading.
+      title = "Your students";
+      subtitle = "";
+      {% else %}
       title = "Students";
       subtitle = "View students in your class.";
+      {% endif %}
     } else if (sectionKey === "curriculum") {
       title = "Libraries";
       subtitle = "Documents for the tutor: each course's baseline and each section's own.";
-    } else if (sectionKey === "intervention") {
-      title = "Intervention";
-      subtitle = "View a list of students who may need extra help.";
     } else if (sectionKey === "export") {
       title = "Export Data";
       subtitle = "Download chat data for a selected student.";

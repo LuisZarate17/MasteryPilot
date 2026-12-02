@@ -33,9 +33,8 @@ Teachers cannot change a course's baseline library or perform full account admin
 
 The custom dashboard is the main staff interface. It contains:
 
-- Students
+- Students (for teachers: the roster, with who may need a check-in)
 - Libraries
-- Intervention (teachers only)
 - Accounts
 - Export Data
 
@@ -169,18 +168,23 @@ Staff can open:
 - Chat history
 - Detailed progress view
 
-### Intervention section
+### The teacher's roster
 
-Teachers see a list of students who may need help, based on quiz average thresholds:
+A teacher's Students section opens on "Your students": a summary line, a "May need a check-in" panel and a table with one row per student. Each of the teacher's classes a student is in gets a badge:
 
-- "Struggling"
-- "Failing"
+- "Needs support": at least 5 graded questions in that class and an average below 50%.
+- "Check in": at least 5 graded questions and an average below 70%.
+- "On track": at least 5 graded questions and 70% or more.
+- "Not enough data yet": 1 to 4 graded questions.
+- "No quizzes yet": none.
 
-The list is worked out per class, only for teachers, and only from the chats in that class. A student appears once for each of the teacher's sections where their quiz average in that section is low (at least 5 graded questions in it), with the class named. A student at 100% in one class and 0% in another is flagged only by the second class's teacher. A teacher who is also a school admin is flagged only for the sections they teach. Chats with no class never flag anyone, and a student who has left a section stops flagging for that teacher.
+The panel has one card per student and class that needs support or a check-in, worst first, with the quiz average, the number of questions, when the student was last active, and links to the student's chats and progress page. When no one is flagged it says so instead. The Students button in the side navigation carries the number of students who may need a check-in.
 
-The district admin and school admins have no Intervention section, unless they also teach, in which case it lists only their own classes. They open a student's progress page instead, which counts all of the student's chats and has a "By class" table.
+Everything is worked out per class and only from the chats in the teacher's own sections. A student at 100% in one class and 0% in another is flagged only by the second class's teacher. Chats with no class never count, and a student who has left a section stops appearing for that teacher.
 
-This is intended as a lightweight intervention signal, not a formal grading system.
+The district admin and school admins have no roster and see the plain Students table, unless they also teach. A teacher who is also an admin gets the roster for their own classes, and the full table of every student they can see below it, headed "All students" or "All students in your school". Admins open a student's progress page for the whole picture: it counts all of the student's chats and has a "By class" table.
+
+This is a lightweight signal from quiz averages only, not a formal grading system. Quiz answer keys are AI-written and occasionally wrong, so read the chats before deciding.
 
 ## Data Export
 
@@ -265,7 +269,7 @@ python manage.py refresh_all_progress --user-id <id>
 
 - Use strong passwords for manually created accounts.
 - Assign mentors explicitly when student oversight is required.
-- Teachers should review their intervention flags regularly.
+- Teachers should review who may need a check-in regularly.
 - Export student data only for approved operational or reporting reasons.
 - Avoid storing exported chat files in unsecured shared locations.
 - Keep curriculum documents organized and remove outdated material.

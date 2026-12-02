@@ -300,11 +300,11 @@ class InterventionPerClassTests(ClassWorld):
         )
         self.assertFalse(response.context["intervention_alert"])
 
-    def test_the_class_is_shown_in_the_table(self):
+    def test_the_class_is_shown_in_the_roster(self):
         response = self.dashboard(self.mr_b)
 
-        self.assertContains(response, "Biology — Mr. B")
-        self.assertContains(response, ">Class</th>")
+        self.assertContains(response, '<span class="roster-class-name">Biology</span>')
+        self.assertContains(response, ">Classes</th>")
 
     def test_the_question_count_is_for_the_class(self):
         entry = self.dashboard(self.mr_b).context["intervention_list"][0]
@@ -389,22 +389,22 @@ class AdminsHaveNoInterventionTests(ClassWorld):
         self.assertEqual(response.context["intervention_list"], [])
         self.assertNotContains(response, "section-intervention")
 
-    def test_teachers_do_get_the_section(self):
+    def test_teachers_get_the_roster_panel_not_an_intervention_tab(self):
         for viewer in (self.ms_a, self.ms_lee):
             with self.subTest(viewer=viewer.username):
                 response = self.dashboard(viewer)
 
                 self.assertTrue(response.context["shows_intervention"])
-                self.assertContains(response, 'id="section-intervention"')
-                self.assertContains(response, 'data-section="intervention"')
+                self.assertContains(response, 'id="roster-panel"')
+                self.assertNotContains(response, 'id="section-intervention"')
+                self.assertNotContains(response, 'data-section="intervention"')
 
-    def test_a_teacher_with_nothing_flagged_still_gets_the_section(self):
-        response = self.dashboard(self.mr_b)
+    def test_a_teacher_with_nothing_flagged_still_gets_the_panel(self):
         Quiz.objects.all().delete()
         response = self.dashboard(self.mr_b)
 
         self.assertEqual(response.context["intervention_list"], [])
-        self.assertContains(response, 'id="section-intervention"')
+        self.assertContains(response, 'id="roster-panel"')
 
 
 class FlagQueryCountTests(ClassWorld):

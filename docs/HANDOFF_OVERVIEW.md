@@ -56,7 +56,7 @@ Role behavior is implemented in custom profile models:
 ### Staff-facing
 
 - Dashboard with student list.
-- Intervention list for teachers, per class, based on quiz average thresholds.
+- Roster for teachers: who may need a check-in, per class, based on quiz average thresholds.
 - Curriculum upload and viewing.
 - Curriculum deletion for admins.
 - Account creation and deletion.

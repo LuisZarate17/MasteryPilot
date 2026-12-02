@@ -122,8 +122,8 @@ class InterventionFlagTests(MasteryPilotTestCase):
         self.assertEqual(count, 5)
         self.assertIsInstance(count, int)
         self.assertTrue(response.context["intervention_alert"])
-        self.assertContains(response, "Failing")
-        self.assertContains(response, "· 5 questions")
+        self.assertContains(response, "Needs support")
+        self.assertContains(response, "across 5 questions")
 
     def test_five_questions_at_sixty_percent_are_struggling(self):
         graded_quiz(self.session, earned=3, possible=5)
@@ -284,7 +284,7 @@ class DashboardAttributeEscapingTests(MasteryPilotTestCase):
 
         response = self.client.get(reverse("dashboard"))
 
-        self.assertContains(response, "Pre-Calculus; History \u2014 Esc_Teacher")
+        self.assertContains(response, "Pre-Calculus; History")
         self.assertNotContains(response, "\\u002D")
 
     def test_every_admin_edit_attribute_is_unmangled(self):
