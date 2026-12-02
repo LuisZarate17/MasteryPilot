@@ -72,7 +72,7 @@ questions, and one of them was wrong because of it.
 - A course above the approximate-search threshold (20,000 chunks) is searched through the index's probed lists only, and a class filter is applied to what those return, so a class can get fewer passages there than its files contain.
 - A teacher can try their own section's tutor from the chat page. These test chats are private to the teacher: other teachers and school admins cannot open them, and they never count toward any student's progress, flags, Chat History or exports. The district admin can open any chat by its id, test chats included. A teacher or admin with no class of their own is still sent from the chat page to the dashboard.
 - A teacher reads only the chats from their own sections, and only while the student is still enrolled there. Old chats with no class, chats whose section was deleted and chats from a class the student has left are readable by school admins and the district admin only.
-- A teacher's view of a student's progress page, and the Intervention flags, count only the chats the teacher can read (their own section, student still enrolled), and flags are worked out per class. Admins' progress numbers stay whole-student, and have a "By class" table. Admins have no Intervention list. The student's own progress page and landing page totals, and the cached `StudentProgress` row they come from, stay whole-student, so a teacher's numbers can differ from the student's own.
+- A teacher's view of a student's progress page, and the roster's check-in flags, count only the chats the teacher can read (their own section, student still enrolled), and flags are worked out per class. Admins' progress numbers stay whole-student, and have a "By class" table. Admins who do not teach have no roster. The student's own progress page and landing page totals, and the cached `StudentProgress` row they come from, stay whole-student, so a teacher's numbers can differ from the student's own.
 - A student in no class cannot start a chat, and the chat page shows only a message saying so, so such a student cannot reopen their old class-less chats from it.
 - Chunk size is set from the embedding model's context window rather than from measurement. `rag_eval --chunk-size` exists to settle it against real numbers.
 - Index invalidation is per process. Deleting curriculum takes effect immediately for the worker that handled the request, and at the next chat start in that course for the others. A server process that did not handle the change re-checks a course's folder when a chat starts, not on every message. Under a single worker — the default — this is not observable.
@@ -82,7 +82,7 @@ questions, and one of them was wrong because of it.
 
 - Some user interface content remains placeholder-oriented, especially in the chat sidebar notes/resources area.
 - Progress indicators are derived metrics and should not be treated as formal academic records.
-- Intervention status is based on simple quiz thresholds rather than a broader student-support model.
+- The roster's labels (Needs support, Check in, On track) are based on simple quiz thresholds rather than a broader student-support model. "Last active" counts calendar days in the site's time zone (`TIME_ZONE`, UTC by default), so for a teacher in another zone a chat from late in the day can read "Yesterday" a few hours later.
 - Curriculum upload supports TXT, Markdown, JSON, PDF and DOCX.
 
 ## Administrative Limits

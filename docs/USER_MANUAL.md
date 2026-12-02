@@ -107,9 +107,13 @@ A teacher reads only the chats from their own classes: a teacher can open a chat
 
 A student's progress page shows you numbers from those chats only: the quiz average, chats, quizzes, messages, Current Topic and the "By class" table all count just your own classes, not the student's work elsewhere.
 
-### 3. Review intervention list
+### 3. See who may need a check-in
 
-The Intervention section highlights students who may need extra support based on performance thresholds. It works class by class: a student is listed once for each of your classes where their quiz results are low, with the class named, so a student doing well in another teacher's class is not hidden or flagged by it. Each class needs at least 5 graded questions before it can flag a student.
+The Students section opens on "Your students". A summary line counts how many may need a check-in, and a "May need a check-in" panel has one card for each student and class that does, worst first. A card shows the quiz average, how many questions it is based on, when the student was last active, and links to read their chats or open their progress. The Students button in the side navigation shows the same count.
+
+The table below lists each student once, with a badge for each of your classes they are in: "Needs support" (average below 50%), "Check in" (below 70%), "On track" (70% or more), "Not enough data yet" (fewer than 5 graded questions) or "No quizzes yet". It works class by class, so a student doing well in another teacher's class is not hidden or flagged by it. Each class needs at least 5 graded questions before it can flag a student. The labels come from quiz averages only, and quiz answer keys are AI-written and occasionally wrong, so read the chats before you decide.
+
+If you are also an admin, the full list of every student you can see is below the roster.
 
 ### 4. Upload curriculum
 
@@ -141,7 +145,7 @@ Admins can perform most teacher actions plus:
 - Manage each course's baseline library and any section's library
 - Export data for any student
 
-Admins have no Intervention list; it is for teachers, class by class. To check on a student, open their progress page from the Students section. An admin's progress page counts all of the student's chats, and its "By class" table shows each class and the chats with no class.
+Admins who do not teach have no roster; it is for teachers, class by class. To check on a student, open their progress page from the Students section. An admin's progress page counts all of the student's chats, and its "By class" table shows each class and the chats with no class.
 
 ## Common Tasks
 
@@ -165,12 +169,12 @@ Go to the dashboard, open Export Data, choose a student and format, then downloa
 
 - Keep session titles meaningful if you want clearer progress history.
 - Use quizzes to measure understanding, not just chat volume.
-- Review progress regularly rather than waiting until intervention thresholds are reached.
+- Review progress regularly rather than waiting until a student shows up as needing a check-in.
 - Keep curriculum uploads current and relevant to the subjects being taught.
 
 ## Current User-Facing Limits
 
 - Password reset depends on deployment email configuration.
 - Some lesson notes and resources shown in chat are placeholder content.
-- Progress and intervention indicators are helpful summaries, not formal assessment records.
+- Progress numbers and check-in labels are helpful summaries, not formal assessment records.
 - The interface is optimized for the current prototype workflow rather than district-scale administration.
