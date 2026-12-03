@@ -15,7 +15,7 @@
 # --index-url, not --extra-index-url: it applies to torch alone and does not
 # mix package indexes for everything else.
 #
-#     pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cu128
+#     pip install torch==2.13.0 --index-url https://download.pytorch.org/whl/cu128
 #     pip install -r requirements-llm.txt
 #
 # cu128, not cu118. This file said cu118 until 2026-08-13, which installs
@@ -23,7 +23,7 @@
 # card (RTX 50-series, sm_120) with "no kernel image available for device" —
 # the cu118 build carries no sm_120 cubins. Verified on an RTX 5070 Ti: the
 # cu128 build of the same pinned 2.7.1 reports
-# sm_50/60/61/70/75/80/86/90/100/120 and runs. PEP 440 treats torch==2.7.1 as
+# sm_50/60/61/70/75/80/86/90/100/120 and runs. PEP 440 treats torch==2.13.0 as
 # satisfied by 2.7.1+cu128, so the CUDA build survives the second command.
 # Older cards are unaffected either way; cu128 covers sm_50 upward.
 
@@ -42,7 +42,7 @@ python-docx==1.2.0
 # Local model adapters (code/llmsite/languagemodel.py).
 # transformers is held below 5.0 deliberately: the adapters were written and
 # demoed against the 4.x API and have not been revalidated against 5.x.
-torch==2.7.1
+torch==2.13.0
 transformers==4.57.6
 accelerate==1.14.0
 bitsandbytes==0.50.0
