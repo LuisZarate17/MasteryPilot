@@ -63,7 +63,7 @@ Dependencies are split across two files, because the two halves differ by three 
 - protobuf
 - sentencepiece
 
-Both files are exact-pinned. `requirements-llm.txt` documents installing torch from PyTorch's `cu128` index first on NVIDIA hosts (not `cu118`, which fails on RTX 50-series cards); the default resolves CPU-only wheels. Deployments that will not use a local model can skip the second file entirely.
+Both files are exact-pinned. `requirements-llm.txt` documents installing torch from PyTorch's `cu128` index first on NVIDIA hosts (not `cu118`, which fails on RTX 50-series cards; `cu126` for GTX 900 and 10-series cards, which `cu128` no longer covers); the default resolves CPU-only wheels. Deployments that will not use a local model can skip the second file entirely.
 
 ## Configuration
 
