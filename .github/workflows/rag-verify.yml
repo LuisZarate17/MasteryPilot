@@ -48,20 +48,23 @@ jobs:
             requirements-llm.txt
 
       # CPU torch first, from PyTorch's own index. requirements-llm.txt pins
-      # torch==2.7.1, and PEP 440 treats that as satisfied by 2.7.1+cpu, so the
+      # torch==2.10.0, and PEP 440 treats that as satisfied by 2.10.0+cpu, so the
       # CPU build survives the next step instead of being replaced by the much
       # larger default wheel. --index-url, not --extra-index-url: it applies to
       # torch alone and does not mix indexes for anything else.
       - name: Install CPU torch
-        run: pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cpu
+        run: pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cpu
 
       - name: Install dependencies
         run: |
           pip install -r requirements.txt
           pip install -r requirements-llm.txt
 
+      # torch.version.cuda, not torch.cuda.is_available(): the runner has no GPU,
+      # so is_available() is False even if a CUDA build replaced the CPU one.
+      # version.cuda is None only for a CPU build.
       - name: Confirm the CPU build survived
-        run: python -c "import torch; print(torch.__version__); assert not torch.cuda.is_available()"
+        run: python -c "import torch; print(torch.__version__); assert torch.version.cuda is None"
 
       # all-MiniLM-L6-v2 is ~90 MB from HuggingFace. Cached on the model name,
       # so changing EMBED_MODEL correctly misses the cache.
