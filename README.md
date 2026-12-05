@@ -231,14 +231,15 @@ pip install -r requirements-llm.txt
 For an NVIDIA GPU, install torch from PyTorch's index first:
 
 ```
-pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cu128
+pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cu128
 pip install -r requirements-llm.txt
 ```
 
 Use `cu128`, not `cu118`. The cu118 build installs cleanly and then fails at
 the first kernel launch on any Blackwell card (RTX 50-series) with `no kernel
-image available for device`. cu128 covers `sm_50` upward, so it is also correct
-for older cards.
+image available for device`. cu128 covers `sm_70` (Volta) upward. For an older
+card (GTX 900 or 10-series), use `cu126` in the first command instead: cu128
+has no kernels for it.
 
 The model itself is downloaded from Hugging Face the first time a student
 starts a session or sends a message — about 8 GB for the default Qwen3-4B — so
