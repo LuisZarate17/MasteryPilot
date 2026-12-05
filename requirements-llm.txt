@@ -24,7 +24,7 @@
 # the cu118 build carries no sm_120 cubins. Verified on an RTX 5070 Ti on
 # 2026-12-04: the cu128 build of the pinned 2.10.0 reports
 # sm_70/75/80/86/90/100/120, runs fp16 and bf16 matmuls, and generates with
-# bitsandbytes 4-bit. PEP 440 treats torch==2.10.0 as satisfied by
+# bitsandbytes 4-bit (on a tiny test model). PEP 440 treats torch==2.10.0 as satisfied by
 # 2.10.0+cu128, so the CUDA build survives the second command.
 #
 # cu128 starts at sm_70 (Volta). Older cards (GTX 900 and 10-series, sm_50 to
