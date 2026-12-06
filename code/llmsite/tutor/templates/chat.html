@@ -37,7 +37,7 @@
     <!-- Quiz Card (hidden by default, shown when quiz is active) -->
     <div id="quizCard" class="mb-4 hidden">
       <div class="bg-white border rounded-2xl shadow p-6">
-        <h3 class="font-semibold text-lg mb-2">Quiz</h3>
+        <h3 id="quizTitle" class="font-semibold text-lg mb-2">Quiz</h3>
         <form id="quizForm" class="space-y-4"></form>
         <button id="submitQuizBtn" type="button"
           class="mt-2 rounded-xl bg-brand-600 text-white px-4 py-2 font-semibold hover:bg-brand-700 transition">
@@ -101,6 +101,7 @@
 <script src="{% static 'vendor/dompurify-3.1.6/purify.min.js' %}"></script>
 <link rel="stylesheet" href="{% static 'css/tutor-reply.css' %}">
 <script src="{% static 'js/tutor-reply.js' %}"></script>
+<script src="{% static 'js/quiz-card.js' %}"></script>
 <script>
   // --- CSRF helpers (must be first) ---
   function getCookie(name) {
@@ -239,7 +240,7 @@
           if (quizObj) {
             activeQuizText = data.model_text;
             activeQuizObj = quizObj;
-            showQuizCard(quizObj);
+            showQuizCard(quizObj, quizTitleOf(tryParseJSON(data.model_text)));
           } else {
             appendMessage("model", data.model_text || "(no text)");
           }
@@ -306,8 +307,11 @@
   }
 
   // --- Quiz rendering ---
-  function showQuizCard(quizObj) {
+  function showQuizCard(quizObj, title = "") {
     quizActive = true;
+    // textContent, not innerHTML: the title is model text.
+    document.getElementById("quizTitle").textContent =
+      quizHeading(title, Object.keys(quizObj).length);
     quizCard.classList.remove("hidden");
     chatInput.disabled = true;
     sendButton.disabled = true;
