@@ -245,7 +245,8 @@ def _parse_quiz_json(text: str):
     """
     Lenient parse of a quiz-shaped JSON object out of model text.
     Handles fenced code blocks and extraneous surrounding text.
-    Returns a normalized dict like {"test": {...}} or None. Does not check that
+    Returns a normalized dict like {"test": {...}}, with a "title" beside "test"
+    when the model gave one, or None. Does not check that
     the quiz is usable: _try_extract_quiz_json does. This one is for deciding
     whether a stored message *looks like* a quiz, which the client does just as
     loosely, so that an answer key is never left unredacted because a quiz was
@@ -276,15 +277,47 @@ def _parse_quiz_json(text: str):
             return None
 
     # Normalize: prefer object.test / quiz / questions or treat top-level q1/q2 keys as test
+    title = _clean_quiz_title(obj.get("title"))
     test = (obj.get("test") or obj.get("quiz") or obj.get("questions"))
     if test and isinstance(test, dict):
-        return {"test": test}
+        # A title the model put inside "test" is not a question either.
+        if isinstance(test.get("title"), str):
+            title = title or _clean_quiz_title(test["title"])
+            test = {k: v for k, v in test.items() if k != "title"}
+        return _with_title({"test": test}, title)
 
     keys = list(obj.keys())
     if keys and any(k.lower().startswith("q") for k in keys):
-        return {"test": obj}
+        # A title beside flat q1/q2 keys is not a question.
+        flat = {k: v for k, v in obj.items() if k != "title"}
+        return _with_title({"test": flat}, title)
 
     return None
+
+
+QUIZ_TITLE_MAX = 80
+
+
+def _clean_quiz_title(value) -> str:
+    """The model's quiz title as one short plain line, or "" if it gave none.
+
+    Model text, so only a string counts, whitespace (newlines included) is
+    collapsed and the length is capped. It is shown as text, never as markup.
+    """
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.split())[:QUIZ_TITLE_MAX].strip()
+
+
+def _with_title(quiz_json, title):
+    """*quiz_json* with "title" first when there is one; unchanged otherwise.
+
+    The title sits beside "test", not inside it: every loop over "test" treats
+    each entry as a question to grade.
+    """
+    if not title:
+        return quiz_json
+    return {"title": title, **quiz_json}
 
 
 def _valid_correct_index(correct, answers) -> bool:
@@ -583,7 +616,7 @@ def shuffle_quiz(quiz_json, rng=None):
 
         shuffled[qid] = qdata
 
-    return {"test": shuffled}
+    return _with_title({"test": shuffled}, _clean_quiz_title((quiz_json or {}).get("title")))
 
 
 def _maybe_persist_quiz(session, assistant_reply_text):

@@ -102,6 +102,7 @@ In quiz mode:
 - The JSON MUST exactly match this schema:
 
 {
+  "title": "Short topic name",
   "test": {
     "q1": {
       "question": "...",
@@ -125,6 +126,7 @@ In quiz mode:
 }
 
 - "correct" is the 0-based position of the right answer in "answers", as a string.
+- "title" names the topic of the quiz in 2 to 6 words of plain text, for example "Adding fractions". It sits beside "test", never inside it, and it is not a question.
 - The assistant must internally verify:
   - Output is valid JSON
   - All required fields exist
