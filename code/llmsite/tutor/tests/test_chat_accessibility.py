@@ -34,9 +34,9 @@ def submit_handler(source):
 
 
 def grading_handler(source):
-    """The quiz Submit button's click handler."""
+    """The quiz card's grading function (what its Check button runs)."""
     return source[
-        source.index("submitQuizBtn.addEventListener"):
+        source.index("async function gradeQuiz()"):
         source.index("// Build a quizAttempt shaped like")
     ]
 
@@ -258,7 +258,7 @@ class FailureDisplayTests(ChatPageTestCase):
 
     def test_quiz_grading_failures_show_the_friendly_message_in_the_modal(self):
         grading = self.source[
-            self.source.index("submitQuizBtn.addEventListener"):
+            self.source.index("async function gradeQuiz()"):
             self.source.index("// Build a quizAttempt shaped like")
         ]
 
@@ -377,9 +377,12 @@ class ChatStatusTests(ChatPageTestCase):
         body = function_body(self.source, "function applyComposerState(")
 
         self.assertIn("applyComposerState();", setter)
-        self.assertIn("chatInput.disabled = gettingReady || quizActive;", body)
+        self.assertIn("chatInput.disabled = gettingReady || quizOpen;", body)
+        self.assertIn("const quizOpen = quizBlocksChat();", body)
+        self.assertIn('"Finish or skip the quiz to keep chatting"', body)
         self.assertIn('chatStatusKind === "thinking"', body)
-        self.assertIn('"Your tutor is getting ready" : normalPlaceholder', body)
+        self.assertIn('gettingReady ? "Your tutor is getting ready"', body)
+        self.assertIn("normalPlaceholder", body)
         self.assertIn('placeholder="Type your question..."', self.source)
 
     def test_the_thinking_bubble_is_tutor_shaped_but_marked_as_not_a_reply(self):
@@ -519,8 +522,9 @@ class ChatStatusTests(ChatPageTestCase):
             grading.index("const epoch = chatEpoch;"), grading.index("await fetch(")
         )
         self.assertIn("if (gradedQuizText && attempt && epoch === chatEpoch) {", grading)
-        tail = grading[grading.index('quizCard.classList.add("hidden");'):]
-        self.assertIn("quizActive = false;", tail)
+        # The card and the quiz state are touched only while this is still the
+        # open chat: after a switch the state belongs to the chat now open.
+        tail = grading[grading.index("if (epoch === chatEpoch && quizUi === ui) {"):]
         self.assertIn("endChatStatus(token);", tail)
         self.assertIn("applyComposerState();", tail)
         self.assertNotIn('setChatStatus("idle")', grading)

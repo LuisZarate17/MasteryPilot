@@ -34,18 +34,6 @@
   <!-- Main Chat Window -->
   <section class="bg-white rounded-2xl border shadow-sm flex flex-col w-full max-w-3xl mx-auto h-[calc(100vh-7.5rem)] supports-[height:100dvh]:h-[calc(100dvh-7.5rem)]">
 
-    <!-- Quiz Card (hidden by default, shown when quiz is active) -->
-    <div id="quizCard" class="mb-4 hidden">
-      <div class="bg-white border rounded-2xl shadow p-6">
-        <h3 id="quizTitle" class="font-semibold text-lg mb-2">Quiz</h3>
-        <form id="quizForm" class="space-y-4"></form>
-        <button id="submitQuizBtn" type="button"
-          class="mt-2 rounded-xl bg-brand-600 text-white px-4 py-2 font-semibold hover:bg-brand-700 transition">
-          Submit Answers
-        </button>
-      </div>
-    </div>
-
     {% if is_test_chat %}
     <p role="note" class="mx-5 mt-4 rounded-xl bg-blue-50 border border-blue-200 px-4 py-2 text-sm text-blue-900">
       Test chat: you see what a student in this class sees. Students and other teachers can't see your test chats, and they don't count toward any student's progress.
@@ -101,6 +89,7 @@
 <script src="{% static 'vendor/dompurify-3.1.6/purify.min.js' %}"></script>
 <link rel="stylesheet" href="{% static 'css/tutor-reply.css' %}">
 <script src="{% static 'js/tutor-reply.js' %}"></script>
+<link rel="stylesheet" href="{% static 'css/quiz-card.css' %}">
 <script src="{% static 'js/quiz-card.js' %}"></script>
 <script>
   // --- CSRF helpers (must be first) ---
@@ -131,15 +120,14 @@
   const sendButton = document.getElementById("chat-send-button");
   const newSessionButton = document.getElementById("newSession");
   const normalPlaceholder = chatInput.placeholder;
-  const quizCard = document.getElementById("quizCard");
-  const quizForm = document.getElementById("quizForm");
-  const submitQuizBtn = document.getElementById("submitQuizBtn");
   const quizFeedbackModal = document.getElementById("quizFeedbackModal");
   const quizFeedbackContent = document.getElementById("quizFeedbackContent");
   const closeQuizFeedback = document.getElementById("closeQuizFeedback");
   let currentSessionId = null;
   let quizAttempts = [];
   let quizAttemptIndex = 0;
+  // The quiz card in the log, if the open chat has one waiting (folded or not).
+  let quizUi = null;
   let quizActive = false;
   let activeQuizText = null;
   let activeQuizObj = null;
@@ -167,7 +155,7 @@
   // --- Main chat submit ---
   chatForm.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (quizActive) return;
+    if (quizBlocksChat()) return;
     const text = chatInput.value.trim();
     if (!text) return;
 
@@ -238,9 +226,7 @@
           endChatStatus(token);
           const quizObj = parseQuizJson(data.model_text);
           if (quizObj) {
-            activeQuizText = data.model_text;
-            activeQuizObj = quizObj;
-            showQuizCard(quizObj, quizTitleOf(tryParseJSON(data.model_text)));
+            showQuizCard(quizObj, quizTitleOf(tryParseJSON(data.model_text)), data.model_text);
           } else {
             appendMessage("model", data.model_text || "(no text)");
           }
@@ -306,53 +292,59 @@
     }
   }
 
-  // --- Quiz rendering ---
-  function showQuizCard(quizObj, title = "") {
+  // --- Quiz card (one inline card in the log) ---
+  // True while an open (not folded) quiz card holds the composer.
+  function quizBlocksChat() {
+    return quizActive && !(quizUi && quizUi.isFolded());
+  }
+
+  // Wherever the log is cleared (a new chat, a delete, a switch) this runs too,
+  // so a card never follows the student into another chat.
+  function clearQuizState() {
+    quizUi = null;
+    quizActive = false;
+    activeQuizText = null;
+    activeQuizObj = null;
+  }
+
+  // A card that can no longer be answered (a newer quiz replaced it, or the
+  // server has no active quiz for it) becomes the read-only quiz message, the
+  // same one a reload shows.
+  function retireQuizCard() {
+    if (!quizUi) return;
+    quizUi.form.replaceWith(appendMessage("model", activeQuizText));
+    clearQuizState();
+  }
+
+  function showQuizCard(quizObj, title = "", text = "", options = {}) {
+    // The server grades only the newest quiz, so there is one live card at a time.
+    retireQuizCard();
+    activeQuizText = text;
+    activeQuizObj = quizObj;
     quizActive = true;
-    // textContent, not innerHTML: the title is model text.
-    document.getElementById("quizTitle").textContent =
-      quizHeading(title, Object.keys(quizObj).length);
-    quizCard.classList.remove("hidden");
-    chatInput.disabled = true;
-    sendButton.disabled = true;
-    quizForm.innerHTML = "";
-
-    Object.entries(quizObj).forEach(([qid, qdata]) => {
-      const safeQid = escapeHtml(String(qid));
-      const questionHtml = renderMarkdownWithMath(qdata.question || "");
-      let html = "";
-      html += `<div class='mb-2'><label class='font-semibold block'>${questionHtml}</label>`;
-      if (qdata.type === "multiple-choice" && qdata.answers) {
-        html += `<div class='space-y-1 mt-1'>`;
-        qdata.answers.forEach((ans, i) => {
-          const answerHtml = renderMarkdownWithMath(String(ans ?? ""));
-          html += `<label class='flex items-center gap-2'><input type='radio' name='${safeQid}' value='${i + 1}' class='form-radio'><span>${answerHtml}</span></label>`;
-        });
-        html += `</div>`;
-      } else if (qdata.type === "short-answer") {
-        html += `<input type='text' name='${safeQid}' class='mt-1 rounded border px-2 py-1 w-full'>`;
-      }
-      html += `</div>`;
-      quizForm.innerHTML += html;
+    quizUi = buildQuizCard(quizObj, title, {
+      renderInline: (t) => renderMarkdownWithMath(t, true),
+      onSubmit: gradeQuiz,
+      onFoldChange: applyComposerState
     });
-
-    setTimeout(() => {
-      try {
-        quizCard.scrollIntoView({ behavior: "smooth", block: "center" });
-        const firstInput = quizForm.querySelector("input, textarea, select");
-        if (firstInput) {
-          firstInput.focus({ preventScroll: true });
-        }
-      } catch (e) {
-        console.debug("quiz scroll/focus failed", e);
-      }
-    }, 50);
+    const statusRow = thinkingRow || gettingReadyRow;
+    chatLog.insertBefore(quizUi.form, statusRow && statusRow.parentNode === chatLog ? statusRow : null);
+    const heading = quizHeading(title, quizQuestionCount(quizObj));
+    chatStatusLive.textContent = options.focus === false
+      ? "A quiz is waiting: " + heading + "." : "A quiz has started: " + heading + ".";
+    applyComposerState();
+    const reduceMotion = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    quizUi.form.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+    // Focus the first choice without picking it. A reload keeps focus where it is.
+    if (options.focus !== false) quizUi.focusFirst();
   }
 
   // --- Quiz submit / grading ---
-  submitQuizBtn.addEventListener("click", async (e) => {
-    e.preventDefault();
-    const formEntries = Array.from(new FormData(quizForm).entries());
+  async function gradeQuiz() {
+    const ui = quizUi;
+    if (!ui || !quizActive || ui.isBusy()) return;
+    if (ui.holdForBlanks()) return;
+    const formEntries = ui.entries();
     // Keyed by question id, so a skipped question leaves a gap rather than
     // shifting every later answer onto the wrong question.
     const answers = {};
@@ -360,8 +352,11 @@
       if (typeof v === "string" && v !== "") answers[qid] = v;
     });
 
+    ui.setBusy(true);
     const token = setChatStatus("thinking");
     const epoch = chatEpoch;
+    // Whether the quiz is over for this card: graded, or the server has none.
+    let finished = false;
     try {
       const res = await fetch("{% url 'api_grade_quiz' %}", {
         method: "POST",
@@ -376,6 +371,7 @@
         showQuizFeedbackModal(await describeFailure(res));
       } else {
         const data = await res.json();
+        finished = true;
         // An error (no active quiz, say) grades nothing, so there is no
         // attempt to show in the log: only the message goes in the modal.
         if (!data.error) {
@@ -385,7 +381,8 @@
           const gradedQuizText = data.quiz ? JSON.stringify({ test: data.quiz }) : activeQuizText;
           // Not into another chat's log if the student has moved on meanwhile.
           if (gradedQuizText && attempt && epoch === chatEpoch) {
-            appendMessage("model", gradedQuizText, attempt);
+            ui.form.replaceWith(appendMessage("model", gradedQuizText, attempt));
+            clearQuizState();
           }
         }
         showQuizFeedbackModal(data.model_text);
@@ -393,14 +390,17 @@
     } catch (err) {
       showQuizFeedbackModal(describeNetworkError(err));
     }
-    quizCard.classList.add("hidden");
-    quizActive = false;
-    activeQuizText = null;
-    activeQuizObj = null;
+    // Only this chat's own card is touched: after a switch the log, and the
+    // card with it, is already gone and the state belongs to the chat now open.
+    if (epoch === chatEpoch && quizUi === ui) {
+      // A failed request leaves the card and the answers for another try.
+      if (finished) retireQuizCard();
+      else ui.setBusy(false);
+    }
     endChatStatus(token);
     // If the status is another actor's, its state still has to see the quiz is over.
     applyComposerState();
-  });
+  }
 
   // Build a quizAttempt shaped like /api/session/<id>/messages/ returns,
   // so renderReadOnlyQuiz can show student answers + correctness immediately.
@@ -560,9 +560,11 @@
   // The input and Send follow the status (and an open quiz).
   function applyComposerState() {
     const gettingReady = chatStatusKind === "getting-ready";
-    chatInput.disabled = gettingReady || quizActive;
-    sendButton.disabled = gettingReady || chatStatusKind === "thinking" || quizActive;
-    chatInput.placeholder = gettingReady ? "Your tutor is getting ready" : normalPlaceholder;
+    const quizOpen = quizBlocksChat();
+    chatInput.disabled = gettingReady || quizOpen;
+    sendButton.disabled = gettingReady || chatStatusKind === "thinking" || quizOpen;
+    chatInput.placeholder = gettingReady ? "Your tutor is getting ready"
+      : quizOpen ? "Finish or skip the quiz to keep chatting" : normalPlaceholder;
   }
 
   // A tutor-shaped row (avatar + grey bubble) that is never a reply. It is
@@ -735,7 +737,7 @@
   // Strategy: extract math spans to placeholders BEFORE markdown parsing so
   // marked's emphasis/italic parser does not corrupt things like $a_b$ or $x^2$.
   // Then render each extracted expression with KaTeX and splice back in.
-  function renderMarkdownWithMath(text) {
+  function renderMarkdownWithMath(text, inline = false) {
     const src = String(text || "");
     if (!src) return "";
     // Without both libraries, show plain text: never hand back HTML that has
@@ -763,8 +765,11 @@
 
     let html;
     try {
+      // Inline: no <p> wrapper, so a quiz question or option stays on one line.
       html = (typeof marked !== "undefined" && marked.parse)
-        ? marked.parse(working, { breaks: true, gfm: true })
+        ? (inline && marked.parseInline
+          ? marked.parseInline(working, { breaks: true, gfm: true })
+          : marked.parse(working, { breaks: true, gfm: true }))
         : escapeHtml(working).replace(/\n/g, "<br>");
     } catch (e) {
       html = escapeHtml(working).replace(/\n/g, "<br>");
@@ -969,6 +974,7 @@
       showCurriculumNotice(data.curriculum_notice);
 
       chatLog.innerHTML = "";
+      clearQuizState();
       firstChatShown = true;
       setChatStatus("idle");
       const initial = data.model_text || `Session created: ${data.title}`;
@@ -1020,6 +1026,7 @@
         // Deleting some other chat leaves the open one alone.
         if (id === String(currentSessionId)) {
           chatLog.innerHTML = "";
+          clearQuizState();
           chatEpoch++;
           setChatStatus("idle");
         }
@@ -1080,6 +1087,7 @@
     // it out as if it were new replies.
     chatLog.setAttribute("aria-busy", "true");
     chatLog.innerHTML = "";
+    clearQuizState();
     quizAttempts = [];
     quizAttemptIndex = 0;
     // Clears a thinking bubble, a banner or a half-open load from the chat
@@ -1115,10 +1123,24 @@
       if (data.messages && data.messages.length > 0) {
         firstChatShown = true;
         endChatStatus(token);
+        // A quiz still waiting for answers comes back as its card, not as a
+        // read-only message nobody can answer.
+        const quizCounts = data.messages
+          .filter(msg => msg.role !== "user")
+          .map(msg => parseQuizJson(msg.text || ""))
+          .filter(Boolean)
+          .map(quizQuestionCount);
+        const resumeAt = quizResumeTarget(quizCounts, quizAttempts);
+        let quizSeen = -1;
         data.messages.forEach(msg => {
           let attempt = null;
           if (msg.role !== "user") {
             const quizObj = parseQuizJson(msg.text || "");
+            if (quizObj) quizSeen += 1;
+            if (quizObj && quizSeen === resumeAt) {
+              showQuizCard(quizObj, quizTitleOf(tryParseJSON(msg.text)), msg.text, { focus: false });
+              return;
+            }
             if (quizObj && quizAttemptIndex < quizAttempts.length) {
               attempt = quizAttempts[quizAttemptIndex];
               quizAttemptIndex += 1;
