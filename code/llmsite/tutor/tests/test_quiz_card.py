@@ -344,6 +344,31 @@ class PageWiringTests(SimpleTestCase):
 
         self.assertLess(body.index("retireQuizCard();"), body.index("activeQuizText = text;"))
 
+    def test_a_graded_quiz_replaces_its_card_and_clears_the_state(self):
+        body = self.source.split("async function gradeQuiz()", 1)[1].split(
+            "// Build a quizAttempt shaped like", 1
+        )[0]
+
+        # Without the clear, the finished-quiz branch below would still see the
+        # card and add a second quiz message after the graded one.
+        self.assertRegex(
+            body,
+            r"ui\.form\.replaceWith\(appendMessage\(\"model\", gradedQuizText, attempt\)\);\s*"
+            r"clearQuizState\(\);",
+        )
+
+    def test_a_finished_quiz_is_retired_only_by_the_guarded_block(self):
+        body = self.source.split("async function gradeQuiz()", 1)[1].split(
+            "// Build a quizAttempt shaped like", 1
+        )[0]
+
+        self.assertEqual(body.count("retireQuizCard();"), 1)
+        self.assertRegex(
+            body,
+            r"if \(epoch === chatEpoch && quizUi === ui\) \{\s*"
+            r"(?://[^\n]*\s*)*if \(finished\) retireQuizCard\(\);\s*else ui\.setBusy\(false\);",
+        )
+
     def test_the_card_goes_with_the_log_in_every_place_the_log_is_cleared(self):
         clears = [m.start() for m in re.finditer(r'chatLog\.innerHTML = "";', self.source)]
 

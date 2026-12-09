@@ -381,8 +381,11 @@ class ChatStatusTests(ChatPageTestCase):
         self.assertIn("const quizOpen = quizBlocksChat();", body)
         self.assertIn('"Finish or skip the quiz to keep chatting"', body)
         self.assertIn('chatStatusKind === "thinking"', body)
-        self.assertIn('gettingReady ? "Your tutor is getting ready"', body)
-        self.assertIn("normalPlaceholder", body)
+        self.assertRegex(
+            body,
+            r'chatInput\.placeholder = gettingReady \? "Your tutor is getting ready"\s*'
+            r': quizOpen \? "Finish or skip the quiz to keep chatting" : normalPlaceholder;',
+        )
         self.assertIn('placeholder="Type your question..."', self.source)
 
     def test_the_thinking_bubble_is_tutor_shaped_but_marked_as_not_a_reply(self):
