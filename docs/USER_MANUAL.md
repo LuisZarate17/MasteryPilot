@@ -65,10 +65,12 @@ The tutor is designed for guided learning rather than a single final answer work
 
 ### 5. Take quizzes
 
-When the tutor returns quiz content, the page displays a quiz card. Students can:
+When the tutor returns quiz content, the quiz appears as one card in the conversation. Students can:
 
 - Answer multiple-choice questions. The tutor is asked for multiple choice only; if a quiz does include a short-answer question, it is marked correct only on an exact match with the stored answer, ignoring upper and lower case
-- Submit the quiz
+- Skip the quiz. The card folds to a one-line "Quiz waiting" row with a Continue button, the choices are kept, no score is recorded and the chat is free to use again
+- Check the answers. If some questions are blank the card says so once and offers "Check anyway"
+- Come back to an unanswered quiz after reloading the page or opening the chat again
 - Review the quiz results modal
 
 Quiz results contribute to progress tracking.
