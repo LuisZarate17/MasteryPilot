@@ -1,0 +1,208 @@
+/* The quiz card: one inline card in the chat log (static/js/quiz-card.js).
+   Plain CSS because app.css is a purged Tailwind build. Colours are scoped to
+   the card, and the selected option is carried by a filled letter, a 2px
+   border and a tint, never colour alone. */
+
+.quiz-card {
+  --qc-ink: #1a2233;
+  --qc-ink-2: #465066;
+  --qc-ink-3: #5f6b80;
+  --qc-line: #d9dce4;
+  --qc-line-strong: #818a9c;
+  --qc-brand: #3546c4;
+  --qc-brand-strong: #27348f;
+  --qc-brand-tint: #eceefb;
+  --qc-retry: #7a4300;
+  --qc-retry-tint: #fdf1dc;
+  --qc-focus: #b4530a;
+  width: 100%;
+  background: #fff;
+  border: 1px solid var(--qc-line);
+  border-radius: 1rem;
+  box-shadow: 0 1px 2px rgba(26, 34, 51, 0.06);
+  color: var(--qc-ink);
+  font-size: 1.0625rem;
+  line-height: 1.55;
+}
+
+.quiz-card__head {
+  padding: 1rem 1rem 0.75rem;
+  border-bottom: 1px solid var(--qc-line);
+}
+.quiz-card__head h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.quiz-card__head p {
+  margin: 0.25rem 0 0;
+  font-size: 0.875rem;
+  color: var(--qc-ink-2);
+}
+.quiz-card__body { padding: 0.5rem 1rem 1rem; }
+
+.quiz-q {
+  min-width: 0;
+  margin: 0;
+  padding: 1rem 0;
+  border: 0;
+}
+.quiz-q + .quiz-q { border-top: 1px solid var(--qc-line); }
+.quiz-q legend {
+  display: flex;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0;
+  font-weight: 700;
+}
+.quiz-q__n {
+  flex: none;
+  min-width: 5.5rem;
+  padding-top: 0.2em;
+  font-size: 0.875rem;
+  color: var(--qc-ink-3);
+}
+
+.quiz-opts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+.quiz-opt {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--qc-line-strong);
+  border-radius: 0.625rem;
+  background: #fff;
+  cursor: pointer;
+}
+.quiz-opt:hover { background: var(--qc-brand-tint); border-color: var(--qc-brand); }
+/* The real radio covers the row and is invisible, so Tab and the arrow keys
+   behave natively. */
+.quiz-opt input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.quiz-opt__key {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 2px solid var(--qc-line-strong);
+  border-radius: 50%;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--qc-ink-2);
+}
+.quiz-opt:has(input:checked) {
+  border-color: var(--qc-brand);
+  background: var(--qc-brand-tint);
+  box-shadow: inset 0 0 0 1px var(--qc-brand);
+}
+.quiz-opt:has(input:checked) .quiz-opt__key {
+  border-color: var(--qc-brand);
+  background: var(--qc-brand);
+  color: #fff;
+}
+.quiz-opt:has(input:focus-visible),
+.quiz-text:focus-visible,
+.quiz-btn:focus-visible {
+  outline: 3px solid var(--qc-focus);
+  outline-offset: 2px;
+}
+.quiz-text {
+  display: block;
+  width: 100%;
+  min-height: 2.75rem;
+  margin-top: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--qc-line-strong);
+  border-radius: 0.625rem;
+  font: inherit;
+}
+
+/* Stays in view while the questions scroll, so Check is never off-screen. */
+.quiz-card__foot {
+  position: sticky;
+  /* The log pads its bottom by 1.25rem; stick past it so nothing shows under. */
+  bottom: -1.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-top: 1px solid var(--qc-line);
+  border-radius: 0 0 1rem 1rem;
+  background: #fff;
+}
+.quiz-count {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--qc-ink-2);
+}
+.quiz-pips { display: inline-flex; gap: 4px; }
+.quiz-pips i {
+  width: 1.5rem;
+  height: 0.5rem;
+  border: 1px solid var(--qc-line-strong);
+  border-radius: 999px;
+  background: #fff;
+}
+.quiz-pips i.on { border-color: var(--qc-brand); background: var(--qc-brand); }
+.quiz-note {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-left: 4px solid #b26a00;
+  border-radius: 0.375rem;
+  background: var(--qc-retry-tint);
+  color: var(--qc-retry);
+  font-size: 0.875rem;
+}
+.quiz-note:empty { display: none; }
+.quiz-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+.quiz-btn {
+  min-height: 2.75rem;
+  padding: 0 1rem;
+  border: 1px solid var(--qc-line-strong);
+  border-radius: 0.625rem;
+  background: #fff;
+  color: var(--qc-ink);
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.quiz-btn:hover { background: #f1f2f6; }
+.quiz-btn--primary { border-color: var(--qc-brand); background: var(--qc-brand); color: #fff; }
+.quiz-btn--primary:hover { border-color: var(--qc-brand-strong); background: var(--qc-brand-strong); }
+.quiz-btn--quiet { border-color: transparent; background: transparent; color: var(--qc-brand); }
+.quiz-btn:disabled { border-color: var(--qc-line); background: #f1f2f6; color: var(--qc-ink-3); cursor: not-allowed; }
+
+/* Skipped: the same card, folded to one line. The questions stay in the page,
+   hidden, so the choices are still there when it opens again. */
+.quiz-card__waiting { display: none; align-items: center; gap: 0.5rem; padding: 0.5rem 1rem; }
+.quiz-card[data-folded] > :not(.quiz-card__waiting) { display: none; }
+.quiz-card[data-folded] > .quiz-card__waiting { display: flex; }
+
+@media (max-width: 34rem) {
+  .quiz-opts { grid-template-columns: 1fr; }
+  .quiz-q legend { flex-direction: column; gap: 0; }
+  .quiz-actions { width: 100%; }
+  .quiz-btn--primary { flex: 1; }
+}

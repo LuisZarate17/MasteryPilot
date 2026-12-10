@@ -1,0 +1,403 @@
+"""The quiz card: one inline card in the chat log, skippable and resumable.
+
+static/js/quiz-card.js builds the card and holds the pure rules (the blank-
+question line, which quiz a reload may bring back). Both run for real under Node
+when it is installed, the card against a small fake DOM. The page wiring in
+chat.html is not run, so it is pinned by reading the source, as in
+test_chat_accessibility.py.
+"""
+
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from unittest import SkipTest
+
+from django.test import SimpleTestCase
+
+TUTOR = Path(__file__).resolve().parents[1]
+STATIC = TUTOR.parent / "static"
+SCRIPT = STATIC / "js" / "quiz-card.js"
+STYLE = STATIC / "css" / "quiz-card.css"
+CHAT_HTML = TUTOR / "templates" / "chat.html"
+NODE = shutil.which("node")
+
+FAKE_DOM = """
+const fns = require(process.argv[1]);
+function element(tagName) {
+  const el = {
+    tagName: tagName.toUpperCase(), className: "", attributes: {}, children: [],
+    handlers: {}, innerHTML: "", _text: "", disabled: false, focused: false,
+    appendChild(child) { this.children.push(child); return child; },
+    setAttribute(name, value) { this.attributes[name] = String(value); },
+    removeAttribute(name) { delete this.attributes[name]; },
+    addEventListener(type, fn) { (this.handlers[type] = this.handlers[type] || []).push(fn); },
+    fire(type) { (this.handlers[type] || []).forEach(fn => fn({ preventDefault() {} })); },
+    focus() { this.focused = true; },
+  };
+  Object.defineProperty(el, "textContent", {
+    get() { return this._text + this.children.map(c => c.textContent).join(""); },
+    set(value) { this._text = String(value); this.children = []; },
+  });
+  return el;
+}
+global.document = { createElement: element };
+function all(node, test, out = []) {
+  if (test(node)) out.push(node);
+  (node.children || []).forEach(c => all(c, test, out));
+  return out;
+}
+const byTag = (node, tag) => all(node, n => n.tagName === tag);
+const byClass = (node, cls) => all(node, n => n.className.split(" ").includes(cls));
+"""
+
+
+def run_card(snippet, data):
+    if not NODE:
+        raise SkipTest("node is not installed, so quiz-card.js cannot be run")
+    done = subprocess.run(
+        [NODE, "-e", FAKE_DOM + snippet, str(SCRIPT), json.dumps(data)],
+        capture_output=True, text=True, encoding="utf-8", timeout=60,
+    )
+    if done.returncode != 0:
+        raise AssertionError(f"node failed: {done.stderr}")
+    return json.loads(done.stdout)
+
+
+QUIZ = {
+    "q1": {"type": "multiple-choice", "question": "What is 1+1?", "answers": ["1", "2", "3", "4"]},
+    "q2": {"type": "short-answer", "question": "Name a prime."},
+    "q3": {"type": "multiple-choice", "question": "What is 2+2?", "answers": ["4", "5"]},
+}
+
+BUILD = """
+const data = JSON.parse(process.argv[2]);
+const calls = [];
+const card = fns.buildQuizCard(data.quiz, data.title, {
+  renderInline: t => "<em>" + t + "</em>",
+  onSubmit: () => calls.push("submit"),
+  onFoldChange: f => calls.push("fold:" + f),
+});
+const form = card.form;
+"""
+
+
+class NodeCalls:
+    def call(self, calls):
+        if not NODE:
+            raise SkipTest("node is not installed, so quiz-card.js cannot be run")
+        runner = (
+            "const fns = require(process.argv[1]);"
+            "const job = JSON.parse(process.argv[2]);"
+            "console.log(JSON.stringify(job.map(([fn, ...args]) => fns[fn](...args))));"
+        )
+        done = subprocess.run(
+            [NODE, "-e", runner, str(SCRIPT), json.dumps(calls)],
+            capture_output=True, text=True, encoding="utf-8", timeout=60,
+        )
+        if done.returncode != 0:
+            raise AssertionError(f"node failed: {done.stderr}")
+        return json.loads(done.stdout)
+
+
+class NodeHelperTests(NodeCalls, SimpleTestCase):
+    def test_options_are_lettered_from_a(self):
+        self.assertEqual(self.call([["quizOptionLetter", i] for i in (0, 1, 3)]), ["A", "B", "D"])
+
+    def test_a_quiz_is_counted_by_its_object_valued_entries(self):
+        self.assertEqual(
+            self.call([["quizQuestionCount", {"title": "x", "q1": {}, "q2": {"a": 1}, "n": None}]]),
+            [2],
+        )
+
+    def test_the_count_line(self):
+        self.assertEqual(self.call([["quizCountText", 2, 3]]), ["2 of 3 answered"])
+
+    def test_the_blank_line_names_the_blank_questions(self):
+        out = self.call([
+            ["quizBlankPrompt", []],
+            ["quizBlankPrompt", [3]],
+            ["quizBlankPrompt", [1, 3]],
+            ["quizBlankPrompt", [1, 2, 3]],
+            ["quizBlankPrompt", [1, 2, 3, 4]],
+        ])
+
+        self.assertEqual(out, [
+            "",
+            "Question 3 is blank. Check anyway?",
+            "Questions 1 and 3 are blank. Check anyway?",
+            "Questions 1, 2 and 3 are blank. Check anyway?",
+            "4 questions are blank. Check anyway?",
+        ])
+
+
+def attempt(status="active", has_submission=False, items=3):
+    return {"status": status, "has_submission": has_submission, "items": [{}] * items}
+
+
+class ResumeTargetTests(NodeCalls, SimpleTestCase):
+    def target(self, counts, attempts):
+        return self.call([["quizResumeTarget", counts, attempts]])[0]
+
+    def test_the_last_quiz_still_waiting_is_brought_back(self):
+        self.assertEqual(self.target([3], [attempt()]), 0)
+        self.assertEqual(
+            self.target([3, 2], [attempt("graded", True), attempt(items=2)]), 1
+        )
+
+    def test_a_quiz_a_newer_one_replaced_is_not_brought_back(self):
+        # Replaced quizzes are "submitted" with no answer, and the server will
+        # grade only the newest quiz, so answering this one would mark the
+        # student against questions they never saw.
+        self.assertEqual(self.target([3], [attempt("submitted")]), -1)
+
+    def test_a_graded_or_answered_quiz_is_not_brought_back(self):
+        self.assertEqual(self.target([3], [attempt("graded", True)]), -1)
+        self.assertEqual(self.target([3], [attempt("active", True)]), -1)
+
+    def test_only_the_last_quiz_message_can_be_the_live_one(self):
+        self.assertEqual(self.target([3, 3], [attempt(), attempt("submitted")]), -1)
+
+    def test_a_history_that_does_not_line_up_is_left_read_only(self):
+        self.assertEqual(self.target([3, 3], [attempt()]), -1)
+        self.assertEqual(self.target([3], [attempt(items=2)]), -1)
+        self.assertEqual(self.target([3], []), -1)
+        self.assertEqual(self.target([], []), -1)
+        self.assertEqual(self.target([3], None), -1)
+
+
+class CardTests(SimpleTestCase):
+    def test_a_fieldset_with_a_legend_per_question_and_lettered_options(self):
+        out = run_card(BUILD + """
+        console.log(JSON.stringify({
+          label: form.attributes["aria-labelledby"],
+          headingId: byTag(form, "H2")[0].id,
+          heading: byTag(form, "H2")[0].textContent,
+          fieldsets: byTag(form, "FIELDSET").length,
+          legends: byTag(form, "LEGEND").map(l => l.textContent),
+          questions: byClass(form, "quiz-q__text").map(t => t.innerHTML),
+          keys: byClass(form, "quiz-opt__key").map(k => k.textContent),
+          keyHidden: byClass(form, "quiz-opt__key").every(k => k.attributes["aria-hidden"] === "true"),
+          radios: byTag(form, "INPUT").filter(i => i.type === "radio").length,
+          preChecked: byTag(form, "INPUT").filter(i => i.checked).length,
+          text: byTag(form, "INPUT").filter(i => i.type === "text").length,
+          rendered: byClass(form, "quiz-q__text")[0].innerHTML,
+          count: byClass(form, "quiz-count")[0].textContent,
+        }));
+        """, {"quiz": QUIZ, "title": "Adding things"})
+
+        self.assertEqual(out["label"], out["headingId"])
+        self.assertEqual(out["heading"], "Adding things")
+        self.assertEqual(out["fieldsets"], 3)
+        self.assertEqual(out["legends"], ["Question 1", "Question 2", "Question 3"])
+        self.assertEqual(out["questions"], [
+            "<em>What is 1+1?</em>", "<em>Name a prime.</em>", "<em>What is 2+2?</em>",
+        ])
+        self.assertEqual(out["keys"], ["A", "B", "C", "D", "A", "B"])
+        self.assertTrue(out["keyHidden"])
+        self.assertEqual(out["radios"], 6)
+        self.assertEqual(out["text"], 1)
+        # Nothing is pre-selected: a keyboard user who tabs to Check has
+        # answered nothing.
+        self.assertEqual(out["preChecked"], 0)
+        # Question text only ever goes through the sanitising renderer.
+        self.assertEqual(out["rendered"], "<em>What is 1+1?</em>")
+        self.assertEqual(out["count"], "0 of 3 answered")
+
+    def test_a_card_with_no_title_is_headed_by_its_size(self):
+        out = run_card(BUILD + 'console.log(JSON.stringify(byTag(form, "H2")[0].textContent));',
+                       {"quiz": QUIZ, "title": ""})
+
+        self.assertEqual(out, "Quick quiz · 3 questions")
+
+    def test_the_question_id_and_text_are_never_markup(self):
+        hostile = {'q"><img src=x onerror=1>': {
+            "type": "multiple-choice", "question": "Q", "answers": ["a"],
+        }}
+        out = run_card(BUILD + """
+        const radio = byTag(form, "INPUT")[0];
+        console.log(JSON.stringify({ name: radio.attributes.name, html: form.innerHTML }));
+        """, {"quiz": hostile, "title": "<b>x</b>"})
+
+        self.assertEqual(out["name"], 'q"><img src=x onerror=1>')
+        self.assertEqual(out["html"], "")
+
+    def test_the_count_follows_the_answers(self):
+        out = run_card(BUILD + """
+        const radios = byTag(form, "INPUT").filter(i => i.type === "radio");
+        radios[1].checked = true;
+        form.fire("change");
+        const one = byClass(form, "quiz-count")[0].textContent;
+        const text = byTag(form, "INPUT").filter(i => i.type === "text")[0];
+        text.value = "  ";
+        form.fire("input");
+        const blankText = byClass(form, "quiz-count")[0].textContent;
+        text.value = "7";
+        form.fire("input");
+        console.log(JSON.stringify({
+          one, blankText, two: byClass(form, "quiz-count")[0].textContent,
+          pips: byClass(form, "quiz-pips")[0].children.map(p => p.className),
+        }));
+        """, {"quiz": QUIZ, "title": "T"})
+
+        self.assertEqual(out["one"], "1 of 3 answered")
+        self.assertEqual(out["blankText"], "1 of 3 answered")
+        self.assertEqual(out["two"], "2 of 3 answered")
+        self.assertEqual(out["pips"], ["on", "on", ""])
+
+    def test_checking_with_blanks_asks_once_then_goes_ahead(self):
+        out = run_card(BUILD + """
+        const radios = byTag(form, "INPUT").filter(i => i.type === "radio");
+        const check = byTag(form, "BUTTON").filter(b => b.type === "submit")[0];
+        const note = byClass(form, "quiz-note")[0];
+        radios[0].checked = true;
+        form.fire("change");
+        const first = card.holdForBlanks();
+        const firstNote = note.textContent, firstLabel = check.textContent;
+        const second = card.holdForBlanks();
+        radios[4].checked = true;
+        form.fire("change");
+        const afterChange = { note: note.textContent, label: check.textContent };
+        console.log(JSON.stringify({ first, firstNote, firstLabel, second, afterChange,
+          third: card.holdForBlanks(), thirdNote: note.textContent }));
+        """, {"quiz": QUIZ, "title": "T"})
+
+        self.assertTrue(out["first"])
+        self.assertEqual(out["firstNote"], "Questions 2 and 3 are blank. Check anyway?")
+        self.assertEqual(out["firstLabel"], "Check anyway")
+        self.assertFalse(out["second"])
+        # Answering one more question starts the question afresh.
+        self.assertEqual(out["afterChange"], {"note": "", "label": "Check my answers"})
+        self.assertTrue(out["third"])
+        self.assertEqual(out["thirdNote"], "Question 2 is blank. Check anyway?")
+
+    def test_a_quiz_with_nothing_answered_cannot_be_checked(self):
+        out = run_card(BUILD + """
+        console.log(JSON.stringify({
+          held: [card.holdForBlanks(), card.holdForBlanks()],
+          note: byClass(form, "quiz-note")[0].textContent,
+        }));
+        """, {"quiz": QUIZ, "title": "T"})
+
+        # Grading an empty answer set is refused by the server, so the card
+        # says so instead of offering "Check anyway".
+        self.assertEqual(out["held"], [True, True])
+        self.assertEqual(out["note"], "Answer at least one question first.")
+
+    def test_skip_folds_the_same_card_and_continue_opens_it(self):
+        out = run_card(BUILD + """
+        const radios = byTag(form, "INPUT").filter(i => i.type === "radio");
+        radios[1].checked = true;
+        const skip = byTag(form, "BUTTON").filter(b => b.textContent === "Skip this quiz")[0];
+        const cont = byTag(form, "BUTTON").filter(b => b.textContent === "Continue")[0];
+        skip.fire("click");
+        const folded = { attr: "data-folded" in form.attributes, is: card.isFolded(), contFocus: cont.focused };
+        cont.fire("click");
+        console.log(JSON.stringify({
+          folded, open: "data-folded" in form.attributes, is: card.isFolded(),
+          kept: radios[1].checked, firstFocus: radios[0].focused, calls,
+          contLabel: cont.attributes["aria-label"],
+        }));
+        """, {"quiz": QUIZ, "title": "Adding things"})
+
+        self.assertEqual(out["folded"], {"attr": True, "is": True, "contFocus": True})
+        self.assertFalse(out["open"])
+        self.assertFalse(out["is"])
+        self.assertTrue(out["kept"])
+        self.assertTrue(out["firstFocus"])
+        self.assertEqual(out["calls"], ["fold:true", "fold:false"])
+        self.assertEqual(out["contLabel"], "Continue quiz: Adding things")
+
+    def test_submitting_asks_the_page_to_grade_and_busy_stops_a_second_click(self):
+        out = run_card(BUILD + """
+        form.fire("submit");
+        card.setBusy(true);
+        const buttons = byTag(form, "BUTTON");
+        const busy = buttons
+          .filter(b => ["Skip this quiz", "Check my answers"].includes(b.textContent))
+          .map(b => b.disabled);
+        const attr = form.attributes["aria-busy"];
+        card.setBusy(false);
+        console.log(JSON.stringify({ calls, busy, attr, after: form.attributes["aria-busy"] }));
+        """, {"quiz": QUIZ, "title": "T"})
+
+        self.assertEqual(out["calls"], ["submit"])
+        self.assertEqual(out["busy"], [True, True])
+        self.assertEqual(out["attr"], "true")
+        self.assertEqual(out["after"], "false")
+
+
+class PageWiringTests(SimpleTestCase):
+    source = CHAT_HTML.read_text(encoding="utf-8")
+
+    def test_the_old_panel_above_the_log_is_gone(self):
+        for gone in ('id="quizCard"', 'id="quizForm"', 'id="submitQuizBtn"', "quizCard."):
+            with self.subTest(gone=gone):
+                self.assertNotIn(gone, self.source)
+
+    def test_the_page_loads_the_card_stylesheet(self):
+        self.assertIn("{% static 'css/quiz-card.css' %}", self.source)
+
+    def test_a_new_card_retires_the_old_one_so_only_one_is_live(self):
+        body = self.source.split("function showQuizCard(", 1)[1].split("async function gradeQuiz", 1)[0]
+
+        self.assertLess(body.index("retireQuizCard();"), body.index("activeQuizText = text;"))
+
+    def test_a_graded_quiz_replaces_its_card_and_clears_the_state(self):
+        body = self.source.split("async function gradeQuiz()", 1)[1].split(
+            "// Build a quizAttempt shaped like", 1
+        )[0]
+
+        # Without the clear, the finished-quiz branch below would still see the
+        # card and add a second quiz message after the graded one.
+        self.assertRegex(
+            body,
+            r"ui\.form\.replaceWith\(appendMessage\(\"model\", gradedQuizText, attempt\)\);\s*"
+            r"clearQuizState\(\);",
+        )
+
+    def test_a_finished_quiz_is_retired_only_by_the_guarded_block(self):
+        body = self.source.split("async function gradeQuiz()", 1)[1].split(
+            "// Build a quizAttempt shaped like", 1
+        )[0]
+
+        self.assertEqual(body.count("retireQuizCard();"), 1)
+        self.assertRegex(
+            body,
+            r"if \(epoch === chatEpoch && quizUi === ui\) \{\s*"
+            r"(?://[^\n]*\s*)*if \(finished\) retireQuizCard\(\);\s*else ui\.setBusy\(false\);",
+        )
+
+    def test_the_card_goes_with_the_log_in_every_place_the_log_is_cleared(self):
+        clears = [m.start() for m in re.finditer(r'chatLog\.innerHTML = "";', self.source)]
+
+        self.assertEqual(len(clears), 3)
+        for at in clears:
+            with self.subTest(at=at):
+                self.assertIn("clearQuizState();", self.source[at:at + 120])
+
+    def test_a_waiting_quiz_is_resumed_only_by_the_tested_rule(self):
+        body = self.source.split("async function loadSessionMessages(", 1)[1]
+
+        self.assertIn("quizResumeTarget(quizCounts, quizAttempts)", body)
+        self.assertIn("{ focus: false }", body)
+
+    def test_a_quiz_open_on_the_page_holds_the_composer_and_a_folded_one_does_not(self):
+        body = self.source.split("function quizBlocksChat()", 1)[1].split("}", 1)[0]
+
+        self.assertIn("quizActive && !(quizUi && quizUi.isFolded())", body)
+        self.assertIn("if (quizBlocksChat()) return;", self.source)
+
+    def test_the_inline_renderer_keeps_the_sanitiser(self):
+        body = self.source.split("function renderMarkdownWithMath(", 1)[1].split("function ", 1)[0]
+
+        self.assertIn("marked.parseInline", body)
+        self.assertIn("DOMPurify.sanitize(html", body)
+
+    def test_the_stylesheet_hides_a_folded_cards_questions(self):
+        css = STYLE.read_text(encoding="utf-8")
+
+        self.assertIn(".quiz-card[data-folded]", css)
+        self.assertIn(".quiz-opt input", css)
+        self.assertRegex(css, r"\.quiz-opt:has\(input:checked\)")

@@ -238,11 +238,15 @@ class ChatPageWiringTests(SimpleTestCase):
         self.assertIn("{% static 'js/quiz-card.js' %}", self.source)
 
     def test_the_heading_is_set_as_text_not_markup(self):
-        body = self.source.split("function showQuizCard(", 1)[1].split("setTimeout(", 1)[0]
+        script = SCRIPT.read_text(encoding="utf-8")
 
-        self.assertIn('getElementById("quizTitle").textContent', body)
-        self.assertNotIn("innerHTML = quizHeading", body)
-        self.assertNotIn("quizTitle\").innerHTML", body)
+        self.assertIn('quizEl("h2", "", heading)', script)
+        self.assertIn("var heading = quizHeading(title, entries.length);", script)
+        self.assertNotIn("innerHTML = heading", script)
+        self.assertNotIn("innerHTML = title", script)
 
     def test_the_title_is_read_from_the_quiz_reply(self):
-        self.assertIn("showQuizCard(quizObj, quizTitleOf(tryParseJSON(data.model_text)))", self.source)
+        self.assertIn(
+            "showQuizCard(quizObj, quizTitleOf(tryParseJSON(data.model_text)), data.model_text)",
+            self.source,
+        )
