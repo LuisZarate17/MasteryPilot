@@ -231,6 +231,8 @@ function buildQuizCard(quizObj, title, deps) {
     isFolded: function () { return folded; },
     isBusy: function () { return check.disabled; },
     setFolded: setFolded,
+    // Says something in the card's status line, until the next answer changes.
+    say: function (text) { note.textContent = text; },
     // Every field's value, in question order, as the grader is sent them.
     entries: function () { return Array.from(new FormData(form).entries()); },
     setBusy: function (busy) {
@@ -265,9 +267,164 @@ function buildQuizCard(quizObj, title, deps) {
   return api;
 }
 
+// --- The result card (replaces the card once it is graded, and comes back on reload) ---
+
+var QUIZ_GO_OVER_ANSWER_MAX = 300;
+
+// How many questions were right, from the server's per-question rows.
+function quizScore(items) {
+  var rows = Array.isArray(items) ? items : [];
+  var correct = rows.filter(function (it) { return it && it.is_correct === true; }).length;
+  return { correct: correct, total: rows.length };
+}
+
+// One of three fixed lines under the score. It says nothing about the student.
+function quizScoreLine(correct, total) {
+  if (total > 0 && correct === total) return "Every answer was right.";
+  if (correct === 0) return "None were right this time. Pick one and go over it with the tutor.";
+  return "Some are right. The ones marked Not yet are worth another look.";
+}
+
+// What "Go over question N" sends. The model is not told the quiz result, so
+// the student's own answer has to be in the text. number is 1-based.
+function quizGoOverText(number, answer) {
+  var a = String(answer == null ? "" : answer).trim().slice(0, QUIZ_GO_OVER_ANSWER_MAX);
+  return "Can we go over question " + number + "? " +
+    (a ? "I answered " + a + "." : "I left it blank.");
+}
+
+// The graded rows lined up with the quiz's questions, in question order, or
+// null when they do not line up (a different count, or a question with no row).
+// A result is shown only for rows that provably belong to this quiz: otherwise
+// the answers would be shown against the wrong questions.
+function quizResultRows(quizObj, items) {
+  if (!quizObj || !Array.isArray(items)) return null;
+  var qids = Object.keys(quizObj).filter(function (qid) {
+    return quizObj[qid] && typeof quizObj[qid] === "object";
+  });
+  if (qids.length === 0 || items.length !== qids.length) return null;
+  var rows = [];
+  for (var i = 0; i < qids.length; i++) {
+    var item = items.find(function (it) { return it && it.qid === qids[i]; });
+    if (!item) return null;
+    rows.push({ qid: qids[i], qdata: quizObj[qids[i]], item: item });
+  }
+  return rows;
+}
+
+var QUIZ_TICK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+var QUIZ_RETRY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.5-5.8"/><path d="M4 4v4.5h4.5"/></svg>';
+
+// Builds the graded result card: the score, each question with its badge and
+// answers, and (the newest card only, see the stylesheet) the footer actions.
+// deps: renderInline(text) -> sanitised HTML for model text; onGoOver(text),
+// onKeepGoing() and onAnother() each return "" when done or a short line saying
+// why not, which the card shows. Returns null when the rows do not line up.
+// Model text is only ever set through renderInline or as text; a typed
+// short-answer is text. Returns { el, heading (the score line), focusHeading }.
+function buildQuizResult(quizObj, items, deps) {
+  var rows = quizResultRows(quizObj, items);
+  if (!rows) return null;
+  var uid = ++quizCardSeq;
+  var score = quizScore(rows.map(function (r) { return r.item; }));
+
+  var el = quizEl("section", "quiz-card quiz-result");
+  el.setAttribute("aria-labelledby", "quizResult" + uid);
+
+  var top = quizEl("div", "quiz-result__top");
+  var badge = quizEl("div", "quiz-result__score");
+  badge.setAttribute("aria-hidden", "true");
+  badge.appendChild(document.createTextNode(String(score.correct)));
+  badge.appendChild(quizEl("small", "", "of " + score.total));
+  top.appendChild(badge);
+  var words = quizEl("div");
+  var h2 = quizEl("h2", "", "You got " + score.correct + " of " + score.total);
+  h2.id = "quizResult" + uid;
+  h2.setAttribute("tabindex", "-1");
+  words.appendChild(h2);
+  words.appendChild(quizEl("p", "", quizScoreLine(score.correct, score.total)));
+  top.appendChild(words);
+  el.appendChild(top);
+
+  // Each action says why it did nothing in a status line beside its own button.
+  function statusLine() {
+    var p = quizEl("p", "quiz-note");
+    p.setAttribute("role", "status");
+    return p;
+  }
+  function run(action, arg, line) {
+    line.textContent = action(arg) || "";
+  }
+
+  rows.forEach(function (row, idx) {
+    var right = row.item.is_correct === true;
+    var n = idx + 1;
+    var box = quizEl("div", "quiz-r" + (right ? "" : " quiz-r--retry"));
+    var head = quizEl("div", "quiz-r__head");
+    var q = quizEl("p", "quiz-r__q");
+    q.appendChild(quizEl("span", "quiz-r__n", "Question " + n));
+    var text = quizEl("span", "");
+    text.innerHTML = deps.renderInline(String(row.qdata.question || ""));
+    q.appendChild(text);
+    head.appendChild(q);
+    var tag = quizEl("span", "quiz-badge " + (right ? "quiz-badge--ok" : "quiz-badge--retry"));
+    tag.innerHTML = right ? QUIZ_TICK : QUIZ_RETRY;
+    tag.appendChild(document.createTextNode(right ? "Correct" : "Not yet"));
+    head.appendChild(tag);
+    box.appendChild(head);
+
+    var choice = row.qdata.type === "multiple-choice";
+    var answer = String(row.item.student_answer == null ? "" : row.item.student_answer);
+    var dl = quizEl("dl", "quiz-ans");
+    function line(label, value, bold) {
+      var d = quizEl("div");
+      d.appendChild(quizEl("dt", "", label));
+      var dd = quizEl("dd", bold ? "quiz-ans__key" : "");
+      if (choice) dd.innerHTML = deps.renderInline(value);
+      else dd.textContent = value;
+      d.appendChild(dd);
+      dl.appendChild(d);
+    }
+    line("Your answer", answer.trim() ? answer : "No answer", false);
+    if (!right) line("Correct answer", String(row.item.correct_answer == null ? "" : row.item.correct_answer), true);
+    box.appendChild(dl);
+
+    if (!right) {
+      var go = quizEl("button", "quiz-btn quiz-btn--small", "Go over question " + n + " with the tutor");
+      go.type = "button";
+      var goNote = statusLine();
+      go.addEventListener("click", function () { run(deps.onGoOver, quizGoOverText(n, answer), goNote); });
+      box.appendChild(go);
+      box.appendChild(goNote);
+    }
+    el.appendChild(box);
+  });
+
+  var foot = quizEl("div", "quiz-result__foot");
+  var actions = quizEl("div", "quiz-actions");
+  var footNote = statusLine();
+  var keep = quizEl("button", "quiz-btn quiz-btn--primary", "Keep going");
+  keep.type = "button";
+  keep.addEventListener("click", function () { run(deps.onKeepGoing, null, footNote); });
+  var again = quizEl("button", "quiz-btn", "Quiz me again");
+  again.type = "button";
+  again.addEventListener("click", function () { run(deps.onAnother, null, footNote); });
+  actions.appendChild(keep);
+  actions.appendChild(again);
+  foot.appendChild(actions);
+  foot.appendChild(footNote);
+  foot.appendChild(quizEl("p", "quiz-result__caveat",
+    "Quizzes are written by the AI tutor and can occasionally have a wrong answer key. " +
+    "If a marked answer looks wrong to you, ask your teacher."));
+  el.appendChild(foot);
+
+  return { el: el, heading: h2.textContent, focusHeading: function () { h2.focus(); } };
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     quizTitleOf, quizHeading, quizOptionLetter, quizCountText, quizBlankPrompt,
     quizResumeTarget, quizQuestionCount, buildQuizCard,
+    quizScore, quizScoreLine, quizGoOverText, quizResultRows, buildQuizResult,
   };
 }

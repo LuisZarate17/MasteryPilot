@@ -37,7 +37,7 @@ def grading_handler(source):
     """The quiz card's grading function (what its Check button runs)."""
     return source[
         source.index("async function gradeQuiz()"):
-        source.index("// Build a quizAttempt shaped like")
+        source.index("// --- Chat status: thinking, getting ready, failed ---")
     ]
 
 
@@ -79,19 +79,15 @@ class ScreenReaderMarkupTests(ChatPageTestCase):
         self.assertIn('role="status"', tag)
         self.assertIn("sr-only", tag)
 
-    def test_the_quiz_modal_is_a_dialog_named_by_its_heading(self):
-        tag = re.search(r'<div id="quizFeedbackModal"[^>]*>', self.source).group(0)
-
-        self.assertIn('role="dialog"', tag)
-        self.assertIn('aria-modal="true"', tag)
-        labelled_by = re.search(r'aria-labelledby="([^"]+)"', tag).group(1)
-        self.assertRegex(self.source, rf'<h3 id="{re.escape(labelled_by)}"[^>]*>Quiz Results</h3>')
-
-    def test_the_quiz_result_glyphs_are_hidden_from_screen_readers(self):
-        body = function_body(self.source, "function showQuizFeedbackModal(")
-
-        self.assertIn("<span aria-hidden='true' class='inline-block h-6 w-6 bg-brand-600", body)
-        self.assertIn("<span aria-hidden='true' class='inline-block h-6 w-6 bg-red-500", body)
+    def test_the_quiz_modal_is_gone_for_good(self):
+        # The result is an inline card now (quiz-card.js), so there is no dialog,
+        # no focus trap and no Escape handler left to keep.
+        for name in (
+            "quizFeedbackModal", "quizFeedbackContent", "closeQuizFeedback",
+            "showQuizFeedbackModal", "quizModalOpener", 'document.addEventListener("keydown"',
+        ):
+            with self.subTest(name=name):
+                self.assertNotIn(name, self.source)
 
     def test_loading_history_marks_the_log_busy_and_clears_it_in_finally(self):
         body = function_body(self.source, "async function loadSessionMessages(")
@@ -135,32 +131,6 @@ class SessionListKeyboardTests(ChatPageTestCase):
         self.assertIn('setAttribute("aria-current", "true")', marker)
         self.assertIn('removeAttribute("aria-current")', marker)
         self.assertIn("markActiveSession(sessionId);", loader)
-
-
-class QuizModalFocusTests(ChatPageTestCase):
-    def test_escape_closes_the_modal_through_the_shared_close_function(self):
-        self.assertIn('e.key === "Escape"', self.source)
-        self.assertIn(
-            'closeQuizFeedback.addEventListener("click", closeQuizFeedbackModal);', self.source
-        )
-        keydown = self.source[self.source.index('document.addEventListener("keydown"'):]
-        self.assertIn("closeQuizFeedbackModal();", keydown.split('e.key !== "Tab"')[0])
-
-    def test_tab_is_kept_inside_the_modal(self):
-        keydown = self.source[self.source.index('document.addEventListener("keydown"'):]
-
-        self.assertIn('e.key !== "Tab"', keydown)
-        self.assertIn("e.shiftKey && document.activeElement === first", keydown)
-        self.assertIn("last.focus();", keydown)
-
-    def test_opening_focuses_close_and_closing_restores_focus(self):
-        opening = function_body(self.source, "function showQuizFeedbackModal(")
-        closing = function_body(self.source, "function closeQuizFeedbackModal(")
-
-        self.assertIn("quizModalOpener = document.activeElement;", opening)
-        self.assertIn("closeQuizFeedback.focus();", opening)
-        self.assertIn("document.contains(opener)", closing)
-        self.assertIn("(canFocusOpener ? opener : chatInput).focus();", closing)
 
 
 class MobileHeightTests(ChatPageTestCase):
@@ -256,14 +226,26 @@ class FailureDisplayTests(ChatPageTestCase):
 
         self.assertIn("Could not reach the server. Check your connection and try again.", body)
 
-    def test_quiz_grading_failures_show_the_friendly_message_in_the_modal(self):
-        grading = self.source[
-            self.source.index("async function gradeQuiz()"):
-            self.source.index("// Build a quizAttempt shaped like")
-        ]
+    def test_quiz_grading_failures_are_said_in_the_card_while_it_is_still_there(self):
+        grading = grading_handler(self.source)
 
-        self.assertIn("showQuizFeedbackModal(await describeFailure(res));", grading)
-        self.assertIn("showQuizFeedbackModal(describeNetworkError(err));", grading)
+        self.assertIn("problem = await describeFailure(res);", grading)
+        self.assertIn("problem = describeNetworkError(err);", grading)
+        # A failed request keeps the card and the answers, and says why in the card.
+        guarded = grading[grading.index("if (epoch === chatEpoch && quizUi === ui) {"):]
+        self.assertIn("ui.setBusy(false);", guarded)
+        self.assertIn('ui.say(endSentence(problem) + " Your answers are still here.");', guarded)
+
+    def test_a_quiz_the_server_no_longer_has_is_announced_and_retired(self):
+        grading = grading_handler(self.source)
+
+        self.assertIn("if (data.error) {", grading)
+        self.assertIn('announce = "This quiz can no longer be checked.";', grading)
+        # Said after the status ends: ending it clears the live line.
+        self.assertLess(
+            grading.index("endChatStatus(token);"),
+            grading.index("chatStatusLive.textContent = announce;"),
+        )
 
     def test_loading_a_chat_reports_failures_in_the_banner_with_a_retry(self):
         body = function_body(self.source, "async function loadSessionMessages(")
@@ -445,10 +427,12 @@ class ChatStatusTests(ChatPageTestCase):
         self.assertEqual(submit.count('appendMessage("model"'), 1)
 
     def test_a_message_that_lands_during_a_status_goes_above_its_row(self):
-        body = function_body(self.source, "function appendMessage(")
+        message = function_body(self.source, "function appendMessage(")
+        body = function_body(self.source, "function appendLogItem(")
 
+        self.assertIn("appendLogItem(div);", message)
         self.assertIn("const statusRow = thinkingRow || gettingReadyRow;", body)
-        self.assertIn("chatLog.insertBefore(div,", body)
+        self.assertIn("chatLog.insertBefore(el,", body)
 
     def test_switching_chats_clears_the_status(self):
         loader = function_body(self.source, "async function loadSessionMessages(")
@@ -524,7 +508,7 @@ class ChatStatusTests(ChatPageTestCase):
         self.assertLess(
             grading.index("const epoch = chatEpoch;"), grading.index("await fetch(")
         )
-        self.assertIn("if (gradedQuizText && attempt && epoch === chatEpoch) {", grading)
+        self.assertIn("if (result && epoch === chatEpoch && quizUi === ui) {", grading)
         # The card and the quiz state are touched only while this is still the
         # open chat: after a switch the state belongs to the chat now open.
         tail = grading[grading.index("if (epoch === chatEpoch && quizUi === ui) {"):]
