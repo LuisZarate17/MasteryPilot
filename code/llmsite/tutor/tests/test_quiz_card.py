@@ -423,6 +423,11 @@ class ResultHelperTests(NodeCalls, SimpleTestCase):
             "None were right this time. Pick one and go over it with the tutor.",
         ])
 
+    def test_a_quiz_with_no_rows_is_not_called_all_right(self):
+        self.assertEqual(self.call([["quizScoreLine", 0, 0]]), [
+            "None were right this time. Pick one and go over it with the tutor.",
+        ])
+
     def test_go_over_puts_the_students_answer_in_the_message(self):
         out = self.call([
             ["quizGoOverText", 3, "1/2"],
@@ -482,6 +487,7 @@ class ResultCardTests(SimpleTestCase):
         card.focusHeading();
         console.log(JSON.stringify({
           label: el.attributes["aria-labelledby"], id: h2.id, text: h2.textContent,
+          live: el.attributes["aria-live"],
           tabindex: h2.attributes.tabindex, focused: h2.focused,
           line: byTag(el, "P")[0].textContent,
           big: byClass(el, "quiz-result__score")[0].attributes["aria-hidden"],
@@ -491,6 +497,7 @@ class ResultCardTests(SimpleTestCase):
         self.assertEqual(out["text"], "You got 1 of 3")
         self.assertEqual(out["label"], out["id"])
         self.assertEqual(out["tabindex"], "-1")
+        self.assertEqual(out["live"], "off")
         self.assertTrue(out["focused"])
         self.assertEqual(out["line"], "Some are right. The ones marked Not yet are worth another look.")
         # The big number is decoration: the heading says it in words.

@@ -330,6 +330,9 @@ function buildQuizResult(quizObj, items, deps) {
 
   var el = quizEl("section", "quiz-card quiz-result");
   el.setAttribute("aria-labelledby", "quizResult" + uid);
+  // The log announces additions; the whole card read out would repeat the score
+  // that focus on the heading already says.
+  el.setAttribute("aria-live", "off");
 
   var top = quizEl("div", "quiz-result__top");
   var badge = quizEl("div", "quiz-result__score");
