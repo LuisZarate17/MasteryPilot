@@ -295,8 +295,9 @@ function quizGoOverText(number, answer) {
 
 // The graded rows lined up with the quiz's questions, in question order, or
 // null when they do not line up (a different count, or a question with no row).
-// A result is shown only for rows that provably belong to this quiz: otherwise
-// the answers would be shown against the wrong questions.
+// What is checked is the question count and that every question has a row with
+// its qid. That catches a plainly mismatched pairing, but not two quizzes of the
+// same size (qids are q1, q2, ... in every quiz), so it is not proof.
 function quizResultRows(quizObj, items) {
   if (!quizObj || !Array.isArray(items)) return null;
   var qids = Object.keys(quizObj).filter(function (qid) {

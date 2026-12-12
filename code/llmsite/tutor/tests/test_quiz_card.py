@@ -620,6 +620,12 @@ class ResultWiringTests(SimpleTestCase):
         # No result (unanswered, replaced, or rows that do not match): the old text.
         self.assertIn("appendMessage(msg.role, msg.text);", body)
 
+    def test_a_page_with_an_older_script_falls_back_to_the_read_only_quiz(self):
+        body = self.source.split("function buildResultCard(", 1)[1].split("\n  }\n", 1)[0]
+
+        self.assertIn('typeof buildQuizResult !== "function"', body)
+        self.assertLess(body.index("return null;"), body.index("return buildQuizResult("))
+
     def test_the_live_result_is_built_from_the_servers_rows(self):
         body = self.source.split("async function gradeQuiz()", 1)[1].split(
             "// --- Chat status: thinking, getting ready, failed ---", 1

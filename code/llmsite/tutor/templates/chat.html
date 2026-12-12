@@ -346,6 +346,9 @@
   // The graded result card for a quiz, or null when the rows do not line up
   // with its questions.
   function buildResultCard(quizObj, items) {
+    // A browser still holding an older quiz-card.js has no result card: the
+    // quiz stays the read-only text instead of the chat failing to load.
+    if (typeof buildQuizResult !== "function") return null;
     return buildQuizResult(quizObj, items, resultDeps);
   }
 
