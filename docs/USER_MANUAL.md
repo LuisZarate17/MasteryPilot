@@ -71,7 +71,7 @@ When the tutor returns quiz content, the quiz appears as one card in the convers
 - Skip the quiz. The card folds to a one-line "Quiz waiting" row with a Continue button, the choices are kept, no score is recorded and the chat is free to use again
 - Check the answers. If some questions are blank the card says so once and offers "Check anyway"
 - Come back to an unanswered quiz after reloading the page or opening the chat again
-- Review the quiz results modal
+- See the result in the conversation: the card is replaced by the score ("You got 2 of 3"), each question with a "Correct" or "Not yet" badge, the student's answer and, for a miss, the correct answer. Each miss has a "Go over question N with the tutor" button, and "Keep going" and "Quiz me again" sit at the foot of the newest result. A result comes back the same way after a reload
 
 Quiz results contribute to progress tracking.
 
