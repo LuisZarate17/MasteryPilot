@@ -109,7 +109,6 @@
   const normalPlaceholder = chatInput.placeholder;
   let currentSessionId = null;
   let quizAttempts = [];
-  let quizAttemptIndex = 0;
   // The quiz card in the log, if the open chat has one waiting (folded or not).
   let quizUi = null;
   let quizActive = false;
@@ -964,7 +963,6 @@
     chatLog.innerHTML = "";
     clearQuizState();
     quizAttempts = [];
-    quizAttemptIndex = 0;
     // Clears a thinking bubble, a banner or a half-open load from the chat
     // being left. Only the very first load shows the skeleton: opening another
     // chat from the list is quick and keeps the composer on.
@@ -1000,12 +998,12 @@
         endChatStatus(token);
         // A quiz still waiting for answers comes back as its card, not as a
         // read-only message nobody can answer.
-        const quizCounts = data.messages
-          .filter(msg => msg.role !== "user")
-          .map(msg => parseQuizJson(msg.text || ""))
-          .filter(Boolean)
-          .map(quizQuestionCount);
-        const resumeAt = quizResumeTarget(quizCounts, quizAttempts);
+        // Each quiz message names its quiz (quiz_id), so cards are paired by id,
+        // never by counting.
+        const quizIds = data.messages
+          .filter(msg => msg.role !== "user" && parseQuizJson(msg.text || ""))
+          .map(msg => msg.quiz_id || null);
+        const resumeAt = quizResumeTarget(quizIds, quizAttempts);
         let quizSeen = -1;
         data.messages.forEach(msg => {
           let attempt = null;
@@ -1016,10 +1014,7 @@
               showQuizCard(quizObj, quizTitleOf(tryParseJSON(msg.text)), msg.text, { focus: false });
               return;
             }
-            if (quizObj && quizAttemptIndex < quizAttempts.length) {
-              attempt = quizAttempts[quizAttemptIndex];
-              quizAttemptIndex += 1;
-            }
+            if (quizObj) attempt = quizAttemptFor(msg.quiz_id, quizAttempts);
             // Answered: its result card. The rows are used only if they line up
             // with this quiz's questions; otherwise it stays the read-only text.
             const result = quizObj && attempt && attempt.has_submission
