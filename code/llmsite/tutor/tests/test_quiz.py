@@ -556,3 +556,58 @@ class DuplicateQuizDetectionTests(MasteryPilotTestCase):
 
     def test_a_session_with_no_quizzes_short_circuits(self):
         self.assertFalse(_is_duplicate_quiz(self.quiz("What is 2 + 2?"), None))
+
+
+class GradeReturnsTheRowsAReloadShows(MasteryPilotTestCase):
+    """The result card reads one shape: the rows the grade response carries must
+    be the rows a reload of the same chat gives."""
+
+    def setUp(self):
+        self.student = self.make_student("result_student")
+        self.client.force_login(self.student)
+        self.session = self.make_session(self.student)
+        self.set_active_session(self.session)
+        self.test = {
+            "q1": self.mc_question("What is 2 + 2?", ["4", "5", "6"], "0"),
+            "q2": self.mc_question("What is 3 + 4?", ["5", "6", "7"], "2"),
+            "q3": {"question": "Name a prime.", "type": "short-answer", "correct": "seven"},
+        }
+        self.bootstrap_session(self.session)
+        self.make_chat(self.session, "user", "Quiz me")
+        self.make_chat(self.session, "assistant", json.dumps({"test": self.test}))
+        self.make_quiz(self.session, self.test)
+
+    def grade(self, answers):
+        return self.client.post(
+            reverse("api_grade_quiz"),
+            data=json.dumps({"answers": answers}),
+            content_type="application/json",
+        ).json()
+
+    def test_the_live_rows_are_the_rows_after_a_reload(self):
+        live = self.grade({"q1": "1", "q2": "1", "q3": "Seven"})
+
+        reloaded = self.client.get(
+            reverse("api_session_messages", args=[self.session.id])
+        ).json()["quiz_attempts"][0]
+        self.assertEqual(live["items"], reloaded["items"])
+        self.assertEqual(
+            [(i["qid"], i["student_answer"], i["correct_answer"], i["is_correct"])
+             for i in live["items"]],
+            [("q1", "4", "4", True), ("q2", "5", "7", False), ("q3", "Seven", "seven", True)],
+        )
+
+    def test_a_skipped_question_is_a_blank_wrong_row_with_its_answer_shown(self):
+        live = self.grade({"q1": "1"})
+
+        self.assertEqual(live["items"][1], {
+            "qid": "q2", "student_answer": "", "correct_answer": "7", "is_correct": False,
+        })
+
+    def test_a_grade_that_graded_nothing_has_no_rows(self):
+        Quiz.objects.filter(session=self.session).update(status="graded")
+
+        out = self.grade({"q1": "1"})
+
+        self.assertTrue(out["error"])
+        self.assertNotIn("items", out)

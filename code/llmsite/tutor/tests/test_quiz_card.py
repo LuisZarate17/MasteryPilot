@@ -42,7 +42,10 @@ function element(tagName) {
   });
   return el;
 }
-global.document = { createElement: element };
+global.document = {
+  createElement: element,
+  createTextNode: t => ({ tagName: "#text", className: "", children: [], textContent: String(t) }),
+};
 function all(node, test, out = []) {
   if (test(node)) out.push(node);
   (node.children || []).forEach(c => all(c, test, out));
@@ -346,27 +349,27 @@ class PageWiringTests(SimpleTestCase):
 
     def test_a_graded_quiz_replaces_its_card_and_clears_the_state(self):
         body = self.source.split("async function gradeQuiz()", 1)[1].split(
-            "// Build a quizAttempt shaped like", 1
+            "// --- Chat status: thinking, getting ready, failed ---", 1
         )[0]
 
         # Without the clear, the finished-quiz branch below would still see the
         # card and add a second quiz message after the graded one.
         self.assertRegex(
             body,
-            r"ui\.form\.replaceWith\(appendMessage\(\"model\", gradedQuizText, attempt\)\);\s*"
+            r"ui\.form\.replaceWith\(result\.el\);\s*"
             r"clearQuizState\(\);",
         )
 
     def test_a_finished_quiz_is_retired_only_by_the_guarded_block(self):
         body = self.source.split("async function gradeQuiz()", 1)[1].split(
-            "// Build a quizAttempt shaped like", 1
+            "// --- Chat status: thinking, getting ready, failed ---", 1
         )[0]
 
         self.assertEqual(body.count("retireQuizCard();"), 1)
         self.assertRegex(
             body,
             r"if \(epoch === chatEpoch && quizUi === ui\) \{\s*"
-            r"(?://[^\n]*\s*)*if \(finished\) retireQuizCard\(\);\s*else ui\.setBusy\(false\);",
+            r"(?://[^\n]*\s*)*if \(finished\) retireQuizCard\(\);\s*else \{\s*ui\.setBusy\(false\);",
         )
 
     def test_the_card_goes_with_the_log_in_every_place_the_log_is_cleared(self):
@@ -401,3 +404,238 @@ class PageWiringTests(SimpleTestCase):
         self.assertIn(".quiz-card[data-folded]", css)
         self.assertIn(".quiz-opt input", css)
         self.assertRegex(css, r"\.quiz-opt:has\(input:checked\)")
+
+
+class ResultHelperTests(NodeCalls, SimpleTestCase):
+    def test_the_score_counts_only_rows_marked_correct(self):
+        rows = [{"is_correct": True}, {"is_correct": False}, {"is_correct": None}, {"is_correct": True}]
+
+        self.assertEqual(self.call([["quizScore", rows], ["quizScore", []], ["quizScore", None]]), [
+            {"correct": 2, "total": 4}, {"correct": 0, "total": 0}, {"correct": 0, "total": 0},
+        ])
+
+    def test_the_line_under_the_score_is_one_of_three_fixed_strings(self):
+        out = self.call([["quizScoreLine", 3, 3], ["quizScoreLine", 2, 3], ["quizScoreLine", 0, 3]])
+
+        self.assertEqual(out, [
+            "Every answer was right.",
+            "Some are right. The ones marked Not yet are worth another look.",
+            "None were right this time. Pick one and go over it with the tutor.",
+        ])
+
+    def test_a_quiz_with_no_rows_is_not_called_all_right(self):
+        self.assertEqual(self.call([["quizScoreLine", 0, 0]]), [
+            "None were right this time. Pick one and go over it with the tutor.",
+        ])
+
+    def test_go_over_puts_the_students_answer_in_the_message(self):
+        out = self.call([
+            ["quizGoOverText", 3, "1/2"],
+            ["quizGoOverText", 2, ""],
+            ["quizGoOverText", 2, "   "],
+            ["quizGoOverText", 1, "x" * 500],
+        ])
+
+        self.assertEqual(out[0], "Can we go over question 3? I answered 1/2.")
+        self.assertEqual(out[1], "Can we go over question 2? I left it blank.")
+        self.assertEqual(out[2], out[1])
+        self.assertEqual(out[3], "Can we go over question 1? I answered " + "x" * 300 + ".")
+
+    def test_rows_are_used_only_when_they_line_up_with_the_questions(self):
+        quiz = {"title": "t", "q1": {"question": "a"}, "q2": {"question": "b"}}
+        rows = lambda *qids: [{"qid": q} for q in qids]
+
+        out = self.call([
+            ["quizResultRows", quiz, rows("q2", "q1")],
+            ["quizResultRows", quiz, rows("q1")],
+            ["quizResultRows", quiz, rows("q1", "q2", "q3")],
+            ["quizResultRows", quiz, rows("q1", "q9")],
+            ["quizResultRows", quiz, None],
+            ["quizResultRows", {"title": "t"}, []],
+        ])
+
+        # In question order whatever order the rows came in; anything else is null.
+        self.assertEqual([r["qid"] for r in out[0]], ["q1", "q2"])
+        self.assertEqual(out[1:], [None, None, None, None, None])
+
+
+RESULT_ITEMS = [
+    {"qid": "q1", "student_answer": "2", "correct_answer": "2", "is_correct": True},
+    {"qid": "q2", "student_answer": "<b>x</b>", "correct_answer": "7", "is_correct": False},
+    {"qid": "q3", "student_answer": "", "correct_answer": "4", "is_correct": False},
+]
+
+RESULT = """
+const data = JSON.parse(process.argv[2]);
+const sent = [];
+const card = fns.buildQuizResult(data.quiz, data.items, {
+  renderInline: t => "<em>" + t + "</em>",
+  onGoOver: t => { sent.push(t); return data.refuse || ""; },
+  onKeepGoing: () => { sent.push("keep"); return ""; },
+  onAnother: () => { sent.push("again"); return ""; },
+});
+const el = card && card.el;
+const rows = el ? byClass(el, "quiz-r") : [];
+const button = (root, text) => byTag(root, "BUTTON").find(b => b.textContent === text);
+"""
+
+
+class ResultCardTests(SimpleTestCase):
+    def test_the_score_heading_labels_the_card_and_can_take_focus(self):
+        out = run_card(RESULT + """
+        const h2 = byTag(el, "H2")[0];
+        card.focusHeading();
+        console.log(JSON.stringify({
+          label: el.attributes["aria-labelledby"], id: h2.id, text: h2.textContent,
+          live: el.attributes["aria-live"],
+          tabindex: h2.attributes.tabindex, focused: h2.focused,
+          line: byTag(el, "P")[0].textContent,
+          big: byClass(el, "quiz-result__score")[0].attributes["aria-hidden"],
+        }));
+        """, {"quiz": QUIZ, "items": RESULT_ITEMS})
+
+        self.assertEqual(out["text"], "You got 1 of 3")
+        self.assertEqual(out["label"], out["id"])
+        self.assertEqual(out["tabindex"], "-1")
+        self.assertEqual(out["live"], "off")
+        self.assertTrue(out["focused"])
+        self.assertEqual(out["line"], "Some are right. The ones marked Not yet are worth another look.")
+        # The big number is decoration: the heading says it in words.
+        self.assertEqual(out["big"], "true")
+
+    def test_each_question_has_a_worded_badge_and_its_answers(self):
+        out = run_card(RESULT + """
+        console.log(JSON.stringify({
+          badges: byClass(el, "quiz-badge").map(b => b.textContent),
+          icons: byClass(el, "quiz-badge").every(b => b.innerHTML.includes('aria-hidden="true"')),
+          retry: rows.map(r => r.className.includes("quiz-r--retry")),
+          labels: rows.map(r => byTag(r, "DT").map(d => d.textContent)),
+          questions: rows.map(r => byClass(r, "quiz-r__n")[0].textContent),
+          correct: byClass(el, "quiz-ans__key").map(d => d.innerHTML),
+          correctText: byClass(el, "quiz-ans__key").map(d => d.textContent),
+        }));
+        """, {"quiz": QUIZ, "items": RESULT_ITEMS})
+
+        self.assertEqual(out["badges"], ["Correct", "Not yet", "Not yet"])
+        self.assertTrue(out["icons"])
+        self.assertEqual(out["retry"], [False, True, True])
+        self.assertEqual(out["labels"], [
+            ["Your answer"], ["Your answer", "Correct answer"], ["Your answer", "Correct answer"],
+        ])
+        self.assertEqual(out["questions"], ["Question 1", "Question 2", "Question 3"])
+        # The correct answer of a multiple-choice question is option text, so it
+        # goes through the sanitising renderer like the options did; a typed
+        # (short-answer) one is plain text.
+        self.assertEqual(out["correct"], ["", "<em>4</em>"])
+        self.assertEqual(out["correctText"][0], "7")
+
+    def test_a_typed_answer_is_text_and_a_blank_one_says_so(self):
+        out = run_card(RESULT + """
+        const answer = r => byTag(r, "DD")[0];
+        console.log(JSON.stringify({
+          typed: { html: answer(rows[1]).innerHTML, text: answer(rows[1]).textContent },
+          chosen: answer(rows[0]).innerHTML,
+          blank: answer(rows[2]).innerHTML,
+        }));
+        """, {"quiz": {**QUIZ, "q2": {"type": "short-answer", "question": "Name a prime."}},
+              "items": RESULT_ITEMS})
+
+        # What a student typed never becomes markup (a short answer is text).
+        self.assertEqual(out["typed"], {"html": "", "text": "<b>x</b>"})
+        self.assertEqual(out["chosen"], "<em>2</em>")
+        self.assertEqual(out["blank"], "<em>No answer</em>")
+
+    def test_only_a_missed_question_offers_to_go_over_it(self):
+        out = run_card(RESULT + """
+        console.log(JSON.stringify(rows.map(r => byTag(r, "BUTTON").map(b => b.textContent))));
+        """, {"quiz": QUIZ, "items": RESULT_ITEMS})
+
+        self.assertEqual(out, [
+            [], ["Go over question 2 with the tutor"], ["Go over question 3 with the tutor"],
+        ])
+
+    def test_go_over_sends_the_answer_and_a_refusal_is_shown_beside_the_button(self):
+        out = run_card(RESULT + """
+        button(rows[1], "Go over question 2 with the tutor").fire("click");
+        button(rows[2], "Go over question 3 with the tutor").fire("click");
+        console.log(JSON.stringify({
+          sent, notes: rows.map(r => byClass(r, "quiz-note").map(n => n.textContent)),
+          live: rows.map(r => byClass(r, "quiz-note").map(n => n.attributes.role)),
+        }));
+        """, {"quiz": QUIZ, "items": RESULT_ITEMS, "refuse": "Send or clear the message in the box first."})
+
+        self.assertEqual(out["sent"], [
+            "Can we go over question 2? I answered <b>x</b>.",
+            "Can we go over question 3? I left it blank.",
+        ])
+        self.assertEqual(out["notes"], [[], ["Send or clear the message in the box first."],
+                                        ["Send or clear the message in the box first."]])
+        self.assertEqual(out["live"], [[], ["status"], ["status"]])
+
+    def test_keep_going_and_quiz_me_again_call_the_page(self):
+        out = run_card(RESULT + """
+        button(el, "Keep going").fire("click");
+        button(el, "Quiz me again").fire("click");
+        console.log(JSON.stringify({ sent, caveat: byClass(el, "quiz-result__caveat")[0].textContent }));
+        """, {"quiz": QUIZ, "items": RESULT_ITEMS})
+
+        self.assertEqual(out["sent"], ["keep", "again"])
+        self.assertIn("can occasionally have a wrong answer key", out["caveat"])
+        self.assertIn("ask your teacher", out["caveat"])
+
+    def test_rows_that_do_not_line_up_build_no_card(self):
+        out = run_card(RESULT + "console.log(JSON.stringify(card));",
+                       {"quiz": QUIZ, "items": RESULT_ITEMS[:2]})
+
+        self.assertIsNone(out)
+
+
+class ResultWiringTests(SimpleTestCase):
+    source = CHAT_HTML.read_text(encoding="utf-8")
+
+    def test_no_third_person_wording_is_left_on_the_page(self):
+        for gone in ("Student answer", "Student answered", "Result: Correct", "Result: Incorrect"):
+            with self.subTest(gone=gone):
+                self.assertNotIn(gone, self.source)
+
+    def test_the_buttons_send_only_through_the_form_and_only_when_it_is_free(self):
+        body = self.source.split("function sendFromResult(", 1)[1].split("\n  }\n", 1)[0]
+
+        busy = body.index("chatInput.disabled || sendButton.disabled")
+        draft = body.index("chatInput.value.trim()")
+        send = body.index("chatInput.value = text;")
+        # Nothing is written to the box before both checks: a draft is never replaced.
+        self.assertLess(busy, send)
+        self.assertLess(draft, send)
+        self.assertLess(send, body.index("chatForm.requestSubmit();"))
+        self.assertIn('onAnother: () => sendFromResult("Quiz me again")', self.source)
+        self.assertIn("onGoOver: sendFromResult,", self.source)
+
+    def test_a_reload_shows_a_result_card_only_for_an_answered_quiz_whose_rows_line_up(self):
+        body = self.source.split("async function loadSessionMessages(", 1)[1]
+
+        self.assertIn("attempt && attempt.has_submission", body)
+        self.assertIn("buildResultCard(quizObj, attempt.items)", body)
+        self.assertIn("appendLogItem(result.el);", body)
+        # No result (unanswered, replaced, or rows that do not match): the old text.
+        self.assertIn("appendMessage(msg.role, msg.text);", body)
+
+    def test_a_page_with_an_older_script_falls_back_to_the_read_only_quiz(self):
+        body = self.source.split("function buildResultCard(", 1)[1].split("\n  }\n", 1)[0]
+
+        self.assertIn('typeof buildQuizResult !== "function"', body)
+        self.assertLess(body.index("return null;"), body.index("return buildQuizResult("))
+
+    def test_the_live_result_is_built_from_the_servers_rows(self):
+        body = self.source.split("async function gradeQuiz()", 1)[1].split(
+            "// --- Chat status: thinking, getting ready, failed ---", 1
+        )[0]
+
+        self.assertIn("buildResultCard(quizObj, data.items)", body)
+        self.assertNotIn("buildLocalQuizAttempt", self.source)
+
+    def test_only_the_newest_result_keeps_its_buttons(self):
+        css = STYLE.read_text(encoding="utf-8")
+
+        self.assertIn(".quiz-result:has(~ .quiz-result, ~ .quiz-card) .quiz-result__foot", css)
+        self.assertIn(".quiz-result:has(~ .quiz-result, ~ .quiz-card) .quiz-r .quiz-btn", css)

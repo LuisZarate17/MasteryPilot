@@ -1074,6 +1074,58 @@ def api_list_sessions(request):
     return JsonResponse({"sessions": data})
 
 
+def _quiz_attempt_items(test, quiz_answer, hide_key=False):
+    """One row per question: what the student answered and whether it was right.
+
+    The shape the result card reads. Both api_session_messages (a reload) and
+    api_grade_quiz (the live result) build their rows here, so a quiz looks the
+    same just after grading and after a reload. quiz_answer is the QuizAnswer
+    row, or None for a quiz not yet answered; hide_key withholds the correct
+    answer of a quiz its owner has not answered.
+    """
+    items = []
+    if not isinstance(test, dict):
+        return items
+    for qid, qdata in test.items():
+        qdata = qdata or {}
+        answers_list = qdata.get("answers") or []
+        correct_raw = str(qdata.get("correct", "")).strip()
+
+        correct_display = correct_raw
+        if re.match(r'^\d+$', correct_raw):
+            ci = int(correct_raw)
+            if 0 <= ci < len(answers_list):
+                correct_display = str(answers_list[ci])
+
+        user_display = ""
+        is_correct = None
+
+        if quiz_answer:
+            answers_json = quiz_answer.answers_json or {}
+            graded_json = quiz_answer.graded_json or {}
+            user_raw = str(answers_json.get(qid, "")).strip()
+            user_display = user_raw
+            if re.match(r'^\d+$', user_raw):
+                ui = int(user_raw) - 1
+                if 0 <= ui < len(answers_list):
+                    user_display = str(answers_list[ui])
+
+            grade_item = graded_json.get(qid)
+            if isinstance(grade_item, dict) and "isCorrect" in grade_item:
+                is_correct = bool(grade_item.get("isCorrect"))
+
+        if hide_key:
+            correct_display = ""
+
+        items.append({
+            "qid": qid,
+            "student_answer": user_display,
+            "correct_answer": correct_display,
+            "is_correct": is_correct,
+        })
+    return items
+
+
 @login_required
 @require_GET
 def api_session_messages(request, session_id):
@@ -1134,52 +1186,12 @@ def api_session_messages(request, session_id):
     quiz_attempts = []
     for quiz, quiz_answer in zip(quizzes, quiz_answers):
         test = (quiz.quiz_json or {}).get("test") or {}
-        items = []
-        if isinstance(test, dict):
-            for qid, qdata in test.items():
-                qdata = qdata or {}
-                answers_list = qdata.get("answers") or []
-                correct_raw = str(qdata.get("correct", "")).strip()
-
-                correct_display = correct_raw
-                if re.match(r'^\d+$', correct_raw):
-                    ci = int(correct_raw)
-                    if 0 <= ci < len(answers_list):
-                        correct_display = str(answers_list[ci])
-
-                user_raw = ""
-                user_display = ""
-                is_correct = None
-
-                if quiz_answer:
-                    answers_json = quiz_answer.answers_json or {}
-                    graded_json = quiz_answer.graded_json or {}
-                    user_raw = str(answers_json.get(qid, "")).strip()
-                    user_display = user_raw
-                    if re.match(r'^\d+$', user_raw):
-                        ui = int(user_raw) - 1
-                        if 0 <= ui < len(answers_list):
-                            user_display = str(answers_list[ui])
-
-                    grade_item = graded_json.get(qid)
-                    if isinstance(grade_item, dict) and "isCorrect" in grade_item:
-                        is_correct = bool(grade_item.get("isCorrect"))
-
-                if hide_unanswered_keys and quiz_answer is None:
-                    correct_display = ""
-
-                items.append({
-                    "qid": qid,
-                    "student_answer": user_display,
-                    "correct_answer": correct_display,
-                    "is_correct": is_correct,
-                })
-
         quiz_attempts.append({
             "quiz_id": str(quiz.id),
             "status": quiz.status,
             "has_submission": quiz_answer is not None,
-            "items": items,
+            "items": _quiz_attempt_items(
+                test, quiz_answer, hide_key=hide_unanswered_keys and quiz_answer is None),
         })
 
     # set the active session for subsequent api_chat persistence
@@ -1429,7 +1441,7 @@ def api_grade_quiz(request):
     quiz.ended_at = timezone.now()
     quiz.save(update_fields=["status", "possible_pts", "earned_pts", "ended_at"])
 
-    QuizAnswer.objects.create(
+    quiz_answer = QuizAnswer.objects.create(
         quiz=quiz,
         answers_json=answers_json,
         graded_json=graded_json,
@@ -1446,4 +1458,10 @@ def api_grade_quiz(request):
     feedback_json = json.dumps(graded_feedback)
     # The full quiz, answer key included, now that it has been answered: the
     # student's view was sent it without `correct` and re-renders from this.
-    return JsonResponse({"ok": True, "model_text": feedback_json, "quiz": test})
+    # `items` is the same per-question result a reload gets, for the result card.
+    return JsonResponse({
+        "ok": True,
+        "model_text": feedback_json,
+        "quiz": test,
+        "items": _quiz_attempt_items(test, quiz_answer),
+    })

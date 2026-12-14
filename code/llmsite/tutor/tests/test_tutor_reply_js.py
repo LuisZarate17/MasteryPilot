@@ -421,7 +421,13 @@ class TutorReplySourceTests(SimpleTestCase):
                 body = source[source.index("function appendMessage("):source.index("function renderTutorReply(")]
                 self.assertIn('const quizObj = parseQuizJson(text || "");', body)
                 self.assertIn("if (quizObj) {", body)
-                self.assertIn("renderReadOnlyQuiz(quizObj, quizAttempt)", body)
+                # The student page shows only an unanswered quiz this way (an answered
+                # one is a result card); the transcript page still shows both.
+                self.assertIn(
+                    "renderReadOnlyQuiz(quizObj)" if name == "chat.html"
+                    else "renderReadOnlyQuiz(quizObj, quizAttempt)",
+                    body,
+                )
                 self.assertLess(body.index("if (quizObj) {"), body.index("renderTutorReply("))
 
     def test_the_student_page_still_renders_markdown_for_the_reply(self):
