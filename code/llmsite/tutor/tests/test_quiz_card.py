@@ -135,39 +135,59 @@ class NodeHelperTests(NodeCalls, SimpleTestCase):
         ])
 
 
-def attempt(status="active", has_submission=False, items=3):
-    return {"status": status, "has_submission": has_submission, "items": [{}] * items}
+def attempt(quiz_id, status="active", has_submission=False):
+    return {"quiz_id": quiz_id, "status": status, "has_submission": has_submission, "items": []}
 
 
 class ResumeTargetTests(NodeCalls, SimpleTestCase):
-    def target(self, counts, attempts):
-        return self.call([["quizResumeTarget", counts, attempts]])[0]
+    def target(self, ids, attempts):
+        return self.call([["quizResumeTarget", ids, attempts]])[0]
 
-    def test_the_last_quiz_still_waiting_is_brought_back(self):
-        self.assertEqual(self.target([3], [attempt()]), 0)
+    def test_the_quiz_still_waiting_is_brought_back(self):
+        self.assertEqual(self.target(["a"], [attempt("a")]), 0)
         self.assertEqual(
-            self.target([3, 2], [attempt("graded", True), attempt(items=2)]), 1
+            self.target(["a", "b"], [attempt("a", "graded", True), attempt("b")]), 1
         )
+
+    def test_it_is_found_by_id_not_by_position(self):
+        # The attempts list is in a different order from the messages.
+        self.assertEqual(self.target(["a", "b"], [attempt("b"), attempt("a", "graded", True)]), 1)
 
     def test_a_quiz_a_newer_one_replaced_is_not_brought_back(self):
         # Replaced quizzes are "submitted" with no answer, and the server will
         # grade only the newest quiz, so answering this one would mark the
         # student against questions they never saw.
-        self.assertEqual(self.target([3], [attempt("submitted")]), -1)
+        self.assertEqual(self.target(["a"], [attempt("a", "submitted")]), -1)
 
     def test_a_graded_or_answered_quiz_is_not_brought_back(self):
-        self.assertEqual(self.target([3], [attempt("graded", True)]), -1)
-        self.assertEqual(self.target([3], [attempt("active", True)]), -1)
+        self.assertEqual(self.target(["a"], [attempt("a", "graded", True)]), -1)
+        self.assertEqual(self.target(["a"], [attempt("a", "active", True)]), -1)
 
-    def test_only_the_last_quiz_message_can_be_the_live_one(self):
-        self.assertEqual(self.target([3, 3], [attempt(), attempt("submitted")]), -1)
+    def test_only_the_newest_quiz_message_can_be_the_live_one(self):
+        self.assertEqual(self.target(["a", "b"], [attempt("a"), attempt("b", "submitted")]), -1)
 
-    def test_a_history_that_does_not_line_up_is_left_read_only(self):
-        self.assertEqual(self.target([3, 3], [attempt()]), -1)
-        self.assertEqual(self.target([3], [attempt(items=2)]), -1)
-        self.assertEqual(self.target([3], []), -1)
+    def test_a_message_that_is_no_stored_quiz_is_skipped_not_paired(self):
+        # A broken quiz-shaped message after the live one has no quiz id; the
+        # live quiz is still the one the server will grade.
+        self.assertEqual(self.target(["a", None], [attempt("a")]), 0)
+        # And one before it never shifts the live quiz onto another's attempt.
+        self.assertEqual(self.target([None, "b"], [attempt("b")]), 1)
+
+    def test_an_id_the_server_does_not_know_is_left_read_only(self):
+        self.assertEqual(self.target(["x"], [attempt("a")]), -1)
+        self.assertEqual(self.target(["a"], []), -1)
+        self.assertEqual(self.target(["a"], None), -1)
+        self.assertEqual(self.target([None], [attempt("a")]), -1)
         self.assertEqual(self.target([], []), -1)
-        self.assertEqual(self.target([3], None), -1)
+
+    def test_the_attempt_for_an_id(self):
+        out = self.call([
+            ["quizAttemptFor", "b", [attempt("a"), attempt("b", "graded", True)]],
+            ["quizAttemptFor", "z", [attempt("a")]],
+            ["quizAttemptFor", None, [attempt("a")]],
+            ["quizAttemptFor", "a", None],
+        ])
+        self.assertEqual([out[0]["quiz_id"], out[1], out[2], out[3]], ["b", None, None, None])
 
 
 class CardTests(SimpleTestCase):
@@ -383,7 +403,11 @@ class PageWiringTests(SimpleTestCase):
     def test_a_waiting_quiz_is_resumed_only_by_the_tested_rule(self):
         body = self.source.split("async function loadSessionMessages(", 1)[1]
 
-        self.assertIn("quizResumeTarget(quizCounts, quizAttempts)", body)
+        self.assertIn("quizResumeTarget(quizIds, quizAttempts)", body)
+        self.assertIn("quizAttemptFor(msg.quiz_id, quizAttempts)", body)
+        # A stale cached quiz-card.js has no lookup; the page must not throw.
+        self.assertIn('typeof quizAttemptFor === "function"', body)
+        self.assertNotIn("quizAttemptIndex", self.source)
         self.assertIn("{ focus: false }", body)
 
     def test_a_quiz_open_on_the_page_holds_the_composer_and_a_folded_one_does_not(self):

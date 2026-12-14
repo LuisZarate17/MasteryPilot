@@ -48,7 +48,6 @@
   const closeQuizFeedback = document.getElementById("closeQuizFeedback");
   let currentSessionId = null;
   let quizAttempts = [];
-  let quizAttemptIndex = 0;
 
   let quizActive = false;
 
@@ -65,6 +64,13 @@ document.addEventListener("DOMContentLoaded", async () => {
         loadSessionMessages(firstSessionId);
     }
 });
+
+// The attempt for the quiz a message is (its quiz_id), or null. The server says
+// which quiz each message is; nothing here is paired by position.
+function quizAttemptFor(quizId, attempts) {
+  if (!quizId) return null;
+  return attempts.find(a => a && a.quiz_id === quizId) || null;
+}
 
 function appendMessage(role, text, quizAttempt = null) {
   const div = document.createElement("div");
@@ -296,7 +302,6 @@ async function loadSessionMessages(sessionId) {
   currentSessionId = sessionId;
   chatLog.innerHTML = "";
   quizAttempts = [];
-  quizAttemptIndex = 0;
 
   try {
     // 1) Load existing messages from DB first
@@ -315,10 +320,7 @@ async function loadSessionMessages(sessionId) {
         let attempt = null;
         if (msg.role !== "user") {
           const quizObj = parseQuizJson(msg.text || "");
-          if (quizObj && quizAttemptIndex < quizAttempts.length) {
-            attempt = quizAttempts[quizAttemptIndex];
-            quizAttemptIndex += 1;
-          }
+          if (quizObj) attempt = quizAttemptFor(msg.quiz_id, quizAttempts);
         }
         appendMessage(msg.role, msg.text, attempt);
       });

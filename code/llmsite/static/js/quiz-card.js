@@ -37,20 +37,33 @@ function quizBlankPrompt(numbers) {
     " are blank. Check anyway?";
 }
 
+// The server's attempt for a quiz id, or null. A message carries the id of the
+// quiz it is (quiz_id), so nothing is paired by position.
+function quizAttemptFor(quizId, attempts) {
+  if (!quizId || !Array.isArray(attempts)) return null;
+  for (var i = 0; i < attempts.length; i++) {
+    if (attempts[i] && attempts[i].quiz_id === quizId) return attempts[i];
+  }
+  return null;
+}
+
 // Which quiz message in a chat's history is still waiting to be answered, so a
-// reload can put its card back. questionCounts has one entry per quiz-shaped
-// message, oldest first; attempts is the server's quiz_attempts list in the same
-// order. Returns an index into questionCounts, or -1 when the quiz is not
-// provably the live one. "Active" is what the server will still grade: a quiz
-// that a newer one replaced has no answer either but is marked "submitted", and
-// answering it could only be graded against the wrong quiz.
-function quizResumeTarget(questionCounts, attempts) {
-  var last = questionCounts.length - 1;
-  if (last < 0 || !Array.isArray(attempts) || attempts.length !== questionCounts.length) return -1;
-  var a = attempts[last];
-  if (!a || a.status !== "active" || a.has_submission) return -1;
-  if (!Array.isArray(a.items) || a.items.length !== questionCounts[last]) return -1;
-  return last;
+// reload can put its card back. quizIds has one entry per quiz-shaped message,
+// oldest first: the message's quiz_id, or null when the server found no quiz it
+// belongs to; attempts is the server's quiz_attempts list. Returns an index into
+// quizIds, or -1 when the quiz is not provably the live one. The newest message
+// that belongs to a quiz is the only candidate. "Active" is what the server
+// will still grade: a quiz that a newer one replaced has no answer either but is
+// marked "submitted", and answering it could only be graded against the wrong
+// quiz.
+function quizResumeTarget(quizIds, attempts) {
+  if (!Array.isArray(quizIds)) return -1;
+  for (var i = quizIds.length - 1; i >= 0; i--) {
+    if (!quizIds[i]) continue;
+    var a = quizAttemptFor(quizIds[i], attempts);
+    return a && a.status === "active" && !a.has_submission ? i : -1;
+  }
+  return -1;
 }
 
 // --- The card ---
@@ -296,8 +309,8 @@ function quizGoOverText(number, answer) {
 // The graded rows lined up with the quiz's questions, in question order, or
 // null when they do not line up (a different count, or a question with no row).
 // What is checked is the question count and that every question has a row with
-// its qid. That catches a plainly mismatched pairing, but not two quizzes of the
-// same size (qids are q1, q2, ... in every quiz), so it is not proof.
+// its qid. It is a last guard, not the pairing: which attempt belongs to a
+// message is decided by quiz_id (qids are q1, q2, ... in every quiz).
 function quizResultRows(quizObj, items) {
   if (!quizObj || !Array.isArray(items)) return null;
   var qids = Object.keys(quizObj).filter(function (qid) {
@@ -428,7 +441,7 @@ function buildQuizResult(quizObj, items, deps) {
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     quizTitleOf, quizHeading, quizOptionLetter, quizCountText, quizBlankPrompt,
-    quizResumeTarget, quizQuestionCount, buildQuizCard,
+    quizResumeTarget, quizAttemptFor, quizQuestionCount, buildQuizCard,
     quizScore, quizScoreLine, quizGoOverText, quizResultRows, buildQuizResult,
   };
 }

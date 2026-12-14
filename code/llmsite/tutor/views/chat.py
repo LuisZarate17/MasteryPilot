@@ -1172,6 +1172,30 @@ def _quiz_attempt_items(test, quiz_answer, hide_key=False):
     return items
 
 
+def _pair_quizzes(messages, quizzes):
+    """For each message, (parsed quiz, the Quiz row it is), either maybe None.
+
+    A quiz message is the canonical JSON of the quiz _maybe_persist_quiz stored,
+    so it belongs to the Quiz whose stored JSON it parses to. Counting quizzes
+    instead drifted by one as soon as a message had no row (a reply that parsed
+    but was not usable) or a row had no message, and every later quiz was
+    paired with its neighbour's attempt. Two identical quizzes are paired in
+    order. A quiz message that is not exactly a stored quiz (one from before
+    quizzes were stored this way) pairs with nothing.
+    """
+    unused = list(quizzes)
+    paired = []
+    for message in messages:
+        parsed = None if message["role"] == "user" else _parse_quiz_json(message["text"])
+        match = None
+        if parsed:
+            match = next((q for q in unused if q.quiz_json == parsed), None)
+            if match:
+                unused.remove(match)
+        paired.append((parsed, match))
+    return paired
+
+
 @login_required
 @require_GET
 def api_session_messages(request, session_id):
@@ -1204,29 +1228,22 @@ def api_session_messages(request, session_id):
 
     quizzes = list(Quiz.objects.filter(session=session).order_by("started_at", "id"))
     quiz_answers = [quiz.answers.order_by("-submitted_at").first() for quiz in quizzes]
+    answer_of = {quiz.id: answer for quiz, answer in zip(quizzes, quiz_answers)}
+
+    # Each message says which Quiz it is, so the pages never count quizzes.
+    paired = _pair_quizzes(messages, quizzes)
+    for message, (parsed, quiz) in zip(messages, paired):
+        message["quiz_id"] = str(quiz.id) if quiz else None
 
     # The owner must not see the answer key of a quiz they have not answered,
     # whether a student or a teacher in a test chat. Staff reading someone
-    # else's chat always see it.
+    # else's chat always see it. A quiz-shaped message that is no stored quiz,
+    # or one whose quiz is unanswered, is redacted: a mismatch costs the
+    # student a highlight and never leaks a key.
     hide_unanswered_keys = session.owner_id == request.user.id
     if hide_unanswered_keys:
-        # Quizzes are matched to quiz-shaped assistant messages by order, as
-        # loadSessionMessages does in chat.html: the Nth message that parses
-        # as a quiz belongs to the Nth Quiz row (ordered by started_at, id).
-        # A quiz-shaped message with no answered Quiz at its position,
-        # including one past the end of the list, is redacted, so a mismatch
-        # costs the student a highlight and never leaks a key.
-        quiz_position = 0
-        for message in messages:
-            if message["role"] == "user":
-                continue
-            parsed = _parse_quiz_json(message["text"])
-            if not parsed:
-                continue
-            answered = (quiz_position < len(quiz_answers)
-                        and quiz_answers[quiz_position] is not None)
-            quiz_position += 1
-            if not answered:
+        for message, (parsed, quiz) in zip(messages, paired):
+            if parsed and not (quiz and answer_of[quiz.id] is not None):
                 message["text"] = json.dumps(_redact_quiz(parsed), ensure_ascii=False)
 
     quiz_attempts = []
