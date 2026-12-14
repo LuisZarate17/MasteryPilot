@@ -405,6 +405,8 @@ class PageWiringTests(SimpleTestCase):
 
         self.assertIn("quizResumeTarget(quizIds, quizAttempts)", body)
         self.assertIn("quizAttemptFor(msg.quiz_id, quizAttempts)", body)
+        # A stale cached quiz-card.js has no lookup; the page must not throw.
+        self.assertIn('typeof quizAttemptFor === "function"', body)
         self.assertNotIn("quizAttemptIndex", self.source)
         self.assertIn("{ focus: false }", body)
 

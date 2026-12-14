@@ -1014,7 +1014,11 @@
               showQuizCard(quizObj, quizTitleOf(tryParseJSON(msg.text)), msg.text, { focus: false });
               return;
             }
-            if (quizObj) attempt = quizAttemptFor(msg.quiz_id, quizAttempts);
+            // A browser still holding an older quiz-card.js has no lookup: the
+            // quiz stays the read-only text instead of the chat failing to load.
+            if (quizObj && typeof quizAttemptFor === "function") {
+              attempt = quizAttemptFor(msg.quiz_id, quizAttempts);
+            }
             // Answered: its result card. The rows are used only if they line up
             // with this quiz's questions; otherwise it stays the read-only text.
             const result = quizObj && attempt && attempt.has_submission
