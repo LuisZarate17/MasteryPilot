@@ -8,6 +8,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods
 from datetime import timedelta
+from decimal import Decimal
 import copy
 import json
 import logging
@@ -588,7 +589,8 @@ def shuffle_quiz(quiz_json, rng=None):
     ignored several others. This does not ask.
 
     Only well-formed multiple-choice questions are touched: a numeric `correct`
-    that indexes the `answers` list. Anything else — a short-answer question, a
+    that indexes the `answers` list. Anything else — a short-answer question (even
+    one with a stray `answers` list, which the card draws as a text box), a
     correct value that is answer text rather than an index, an index out of
     range — is passed through untouched, because grading falls back to string
     comparison for those and reordering would break it.
@@ -604,7 +606,7 @@ def shuffle_quiz(quiz_json, rng=None):
         answers = qdata.get("answers")
         correct = str(qdata.get("correct", "")).strip()
 
-        if (isinstance(answers, list) and len(answers) > 1
+        if (_is_choice_question(qdata) and len(answers) > 1
                 and re.fullmatch(r"\d+", correct) and 0 <= int(correct) < len(answers)):
             was = int(correct)
             order = list(range(len(answers)))
@@ -1074,6 +1076,59 @@ def api_list_sessions(request):
     return JsonResponse({"sessions": data})
 
 
+_PLAIN_NUMBER = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)")
+# An option number is short; a longer digit string is never one, and int() of
+# thousands of digits raises.
+_OPTION_NUMBER = re.compile(r"\d{1,9}")
+
+
+def _is_choice_question(qdata) -> bool:
+    """True if the student answers *qdata* by picking one of its options.
+
+    The card draws radio buttons for a question with an `answers` list unless
+    its type says otherwise, and a text box for a `short-answer` one. Only a
+    choice question has option numbers: the radio value is 1-based, the
+    model's `correct` is 0-based. A typed answer is never an option number.
+    """
+    if not isinstance(qdata, dict):
+        return False
+    answers = qdata.get("answers")
+    if not isinstance(answers, list) or not answers:
+        return False
+    return str(qdata.get("type") or "").strip().lower() in ("multiple-choice", "")
+
+
+def _option_text(qdata, raw, base):
+    """The option *raw* points at, or *raw* itself.
+
+    *base* is 0 for the model's `correct` and 1 for a radio value. A typed
+    answer, or a number outside the options, comes back unchanged.
+    """
+    if _is_choice_question(qdata) and _OPTION_NUMBER.fullmatch(raw):
+        index = int(raw) - base
+        if 0 <= index < len(qdata["answers"]):
+            return str(qdata["answers"][index])
+    return raw
+
+
+def _answer_is_correct(qdata, user, key) -> bool:
+    """Whether the stripped *user* answer matches the stripped *key*.
+
+    A choice question compares the 1-based radio value with the 0-based key.
+    Anything typed compares as text, ignoring case, except that two plain
+    numbers compare as numbers (07 is 7, 7.0 is 7). "nan", "1e5" and "1,000"
+    are not plain numbers and stay text.
+    """
+    if not user:
+        return False
+    if (_is_choice_question(qdata) and _OPTION_NUMBER.fullmatch(user)
+            and _OPTION_NUMBER.fullmatch(key)):
+        return int(user) - 1 == int(key)
+    if _PLAIN_NUMBER.fullmatch(user) and _PLAIN_NUMBER.fullmatch(key):
+        return Decimal(user) == Decimal(key)
+    return user.lower() == key.lower()
+
+
 def _quiz_attempt_items(test, quiz_answer, hide_key=False):
     """One row per question: what the student answered and whether it was right.
 
@@ -1088,14 +1143,9 @@ def _quiz_attempt_items(test, quiz_answer, hide_key=False):
         return items
     for qid, qdata in test.items():
         qdata = qdata or {}
-        answers_list = qdata.get("answers") or []
         correct_raw = str(qdata.get("correct", "")).strip()
 
-        correct_display = correct_raw
-        if re.match(r'^\d+$', correct_raw):
-            ci = int(correct_raw)
-            if 0 <= ci < len(answers_list):
-                correct_display = str(answers_list[ci])
+        correct_display = _option_text(qdata, correct_raw, 0)
 
         user_display = ""
         is_correct = None
@@ -1104,11 +1154,7 @@ def _quiz_attempt_items(test, quiz_answer, hide_key=False):
             answers_json = quiz_answer.answers_json or {}
             graded_json = quiz_answer.graded_json or {}
             user_raw = str(answers_json.get(qid, "")).strip()
-            user_display = user_raw
-            if re.match(r'^\d+$', user_raw):
-                ui = int(user_raw) - 1
-                if 0 <= ui < len(answers_list):
-                    user_display = str(answers_list[ui])
+            user_display = _option_text(qdata, user_raw, 1)
 
             grade_item = graded_json.get(qid)
             if isinstance(grade_item, dict) and "isCorrect" in grade_item:
@@ -1363,7 +1409,6 @@ def api_grade_quiz(request):
 
     for idx, (qid, qdata) in enumerate(q_items):
         correct = qdata.get("correct")
-        answers_list = qdata.get("answers") or []
 
         # Every question is worth one point. The model's own `points` is not
         # read: float() accepts "nan", "inf" and negatives, which poison the
@@ -1382,41 +1427,11 @@ def api_grade_quiz(request):
         user_ans_str = str(user_ans).strip()
         correct_str = str(correct).strip()
 
-        is_correct = False
-        if not user_ans_str:
-            # Unanswered is wrong, even for a question with no key to match.
-            is_correct = False
-        # If both look numeric, compare user's 1-based to model's 0-based index
-        elif re.match(r'^\d+$', user_ans_str) and re.match(r'^\d+$', correct_str):
-            try:
-                is_correct = (int(user_ans_str) - 1) == int(correct_str)
-            except Exception:
-                is_correct = False
-        else:
-            # fallback string comparison
-            is_correct = user_ans_str.lower() == correct_str.lower()
+        is_correct = _answer_is_correct(qdata, user_ans_str, correct_str)
 
-        # Prepare human-friendly correct answer display
-        correct_display = correct_str
-        if re.match(r'^\d+$', correct_str):
-            try:
-                ci = int(correct_str)
-                if 0 <= ci < len(answers_list):
-                    correct_display = answers_list[ci]
-                else:
-                    correct_display = correct_str
-            except Exception:
-                correct_display = correct_str
-
-        # Also show what the user selected (if numeric convert to answer text)
-        user_display = user_ans_str
-        if re.match(r'^\d+$', user_ans_str):
-            try:
-                ui = int(user_ans_str) - 1
-                if 0 <= ui < len(answers_list):
-                    user_display = answers_list[ui]
-            except Exception:
-                pass
+        # Human-friendly versions: a choice question shows the option's text.
+        correct_display = _option_text(qdata, correct_str, 0)
+        user_display = _option_text(qdata, user_ans_str, 1)
 
         if is_correct:
             feedback = "correct"
