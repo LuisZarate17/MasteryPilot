@@ -741,6 +741,137 @@ class RepeatedQuizRegenerationTests(MasteryPilotTestCase):
         self.assertIn("What is 2 + 2?", response.json()["model_text"])
 
 
+class UnusableQuizReplyTests(MasteryPilotTestCase):
+    """A quiz the server cannot grade must never reach the student as a quiz.
+
+    Such a reply used to be saved as an assistant message and sent on, with no
+    Quiz row behind it. The card then graded against whatever quiz was still
+    active (an older one the student had skipped), or against none.
+    """
+
+    BAD = ('{"test": {"q1": {"question": "What is 2 + 2?", "type": "multiple-choice",'
+           ' "answers": ["4", "5"], "correct": "7"}}}')  # `correct` out of range
+    NO_TEXT = ('{"test": {"q1": {"type": "multiple-choice",'
+               ' "answers": ["4", "5"], "correct": "0"}}}')
+    GOOD = ('{"test": {"q1": {"question": "What is 3 + 3?", "type": "multiple-choice",'
+            ' "answers": ["6", "7"], "correct": "0"}}}')
+    OLDER = {"q1": {"question": "What is 9 - 4?", "type": "multiple-choice",
+                    "answers": ["5", "6"], "correct": "0"}}
+
+    def setUp(self):
+        self.student = self.make_student("unusable_quiz_student")
+        self.client.force_login(self.student)
+        self.session = self.make_session(self.student)
+        self.set_active_session(self.session)
+        self.bootstrap_session(self.session)
+
+    def send(self, adapter, message="quiz me"):
+        with LoadedModel(adapter):
+            return self.client.post(
+                reverse("api_chat"),
+                data=json.dumps({"message": message}),
+                content_type="application/json",
+            )
+
+    @staticmethod
+    def replying(*replies):
+        class Scripted(FakeAdapter):
+            def send_message(self, model, tokenizer, messages, new_message,
+                             ledger=None, waiting_on=None, quiz_result=None, scope=None):
+                self.send_message_calls.append(new_message)
+                self.ledgers_seen.append(list(ledger or []))
+                index = min(len(self.send_message_calls) - 1, len(replies) - 1)
+                return replies[index], list(messages)
+
+        return Scripted()
+
+    def assertFailedQuiz(self, response):
+        body = response.json()
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(body.get("error"))
+        self.assertEqual(body["model_text"], chat.QUIZ_FAILED_MESSAGE)
+        self.assertIsNone(chat._parse_quiz_json(body["model_text"]))
+
+    def test_a_quiz_that_fails_twice_is_a_failed_reply(self):
+        adapter = self.replying(self.BAD, self.BAD)
+
+        response = self.send(adapter)
+
+        self.assertFailedQuiz(response)
+        self.assertEqual(len(adapter.send_message_calls), 2, "still only one retry")
+
+    def test_a_failed_quiz_saves_nothing(self):
+        before = DBChat.objects.filter(session=self.session).count()
+
+        self.send(self.replying(self.BAD, self.BAD))
+
+        self.assertEqual(DBChat.objects.filter(session=self.session).count(), before)
+        self.assertFalse(Quiz.objects.filter(session=self.session).exists())
+
+    def test_an_older_active_quiz_is_left_alone(self):
+        older = self.make_quiz(self.session, self.OLDER)
+
+        self.send(self.replying(self.BAD, self.BAD))
+
+        older.refresh_from_db()
+        self.assertEqual(older.status, "active")
+        self.assertEqual(Quiz.objects.filter(session=self.session).count(), 1)
+
+    def test_a_quiz_with_no_question_text_is_caught_too(self):
+        self.assertFailedQuiz(self.send(self.replying(self.NO_TEXT, self.NO_TEXT)))
+
+    def test_a_request_the_quiz_matcher_misses_is_caught_too(self):
+        """No retry runs for it, so the check cannot live in the retry."""
+        adapter = self.replying(self.BAD)
+
+        response = self.send(adapter, "give me some problems")
+
+        self.assertFailedQuiz(response)
+        self.assertEqual(len(adapter.send_message_calls), 1)
+
+    def test_a_broken_quiz_then_prose_is_still_a_failed_quiz(self):
+        """The broken quiz is not sent just because the retry was not a quiz."""
+        self.assertFailedQuiz(
+            self.send(self.replying(self.BAD, "Sure! Which topic would you like?")))
+
+    def test_one_good_question_beside_a_stray_entry_is_still_a_failed_quiz(self):
+        """The client draws the good question as a card; the server cannot grade it."""
+        mixed = ('{"test": {"q1": {"question": "What is 3 + 3?", "type": "multiple-choice",'
+                 ' "answers": ["6", "7"], "correct": "0"}, "note": "good luck"}}')
+
+        self.assertFailedQuiz(self.send(self.replying(mixed, mixed)))
+
+    def test_a_good_retry_is_still_delivered(self):
+        adapter = self.replying(self.BAD, self.GOOD)
+
+        response = self.send(adapter)
+
+        body = response.json()
+        self.assertNotIn("error", body)
+        self.assertIn("What is 3 + 3?", body["model_text"])
+        self.assertEqual(Quiz.objects.filter(session=self.session, status="active").count(), 1)
+
+    def test_prose_twice_is_still_an_ordinary_reply(self):
+        """No quiz was attempted, so this is not the quiz failure."""
+        response = self.send(self.replying("Sure! Which topic?", "What subject?"))
+
+        body = response.json()
+        self.assertNotIn("error", body)
+        self.assertEqual(body["model_text"], "Sure! Which topic?")
+
+    def test_json_in_an_explanation_is_not_a_failed_quiz(self):
+        """Only something the client would draw as a card of questions counts.
+
+        These match the loose quiz-shaped check, but none holds a question
+        entry, so the client shows them as text and the student is not failed.
+        """
+        for reply in ('{"question": "why"}', 'Example: {"quote": "hi", "q": 3}'):
+            with self.subTest(reply=reply):
+                body = self.send(self.replying(reply), "what is JSON?").json()
+
+                self.assertNotIn("error", body)
+
+
 class LazyModelLoadTests(MasteryPilotTestCase):
     """The model loads once, from one thread at a time, and a failure backs off."""
 
