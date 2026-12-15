@@ -369,6 +369,26 @@ def _try_extract_quiz_json(text: str):
     return quiz_json if _is_usable_quiz(quiz_json) else None
 
 
+QUIZ_FAILED_MESSAGE = "I couldn't make a quiz this time. Please try again."
+
+
+def _is_unusable_quiz_reply(text: str) -> bool:
+    """True if *text* is a set of quiz questions that cannot be graded.
+
+    The client draws a card from any reply with question entries in it. A card
+    with no Quiz row behind it is graded against whatever quiz is still active
+    (an older one the student skipped), or against none. Something with no
+    question entry in it is not a card and is not caught here.
+    """
+    parsed = _parse_quiz_json(text)
+    if not parsed:
+        return False
+    test = parsed.get("test")
+    has_questions = isinstance(test, dict) and any(
+        isinstance(value, dict) for value in test.values())
+    return has_questions and not _is_usable_quiz(parsed)
+
+
 def _redact_quiz(quiz_json):
     """A deep copy of *quiz_json* without the answer key.
 
@@ -937,6 +957,16 @@ def api_chat(request):
     if not error_occurred and not (assistant_reply_text or "").strip():
         logger.warning("The model returned an empty reply")
         assistant_reply_text = "The tutor gave an empty reply. Please try again."
+        error_occurred = True
+
+    # Questions the server cannot grade are a failed reply, not a quiz: a quiz
+    # request that failed its one retry, or a reply the request matcher never
+    # flagged, ends up here. Saved and sent on, it became a card with no Quiz
+    # row, which graded against an older active quiz or none. Nothing is saved,
+    # as for any failed reply, and the client offers the student a retry.
+    if not error_occurred and _is_unusable_quiz_reply(assistant_reply_text):
+        logger.warning("The reply is a quiz the server cannot grade - failing it")
+        assistant_reply_text = QUIZ_FAILED_MESSAGE
         error_occurred = True
 
     # Persist to DB: only persist user + assistant when there was no model error.
