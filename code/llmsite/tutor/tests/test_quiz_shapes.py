@@ -75,6 +75,8 @@ NOT_QUIZZES = {
     "a list of strings": json.dumps({"questions": ["What is 2 + 2?", "Why?"]}),
     "empty wrapper": json.dumps({"test": []}),
     "plain words": "Let's add the fractions first.",
+    "prose that says correct": "Yes, correct: 8 is the sum.",
+    "prose with braces that says correct": "The set {1, 2} is small, and correct: yes.",
     "a number": "42",
 }
 
@@ -85,12 +87,26 @@ UNREADABLE_WITH_KEY = {
     "key inside an unreadable string": '{"test": "{\\"q1\\": {\\"correct\\": \\"1\\"} oops"}',
     "single-quoted key": "{'oops': {'correct': 1",
     "a bare list of questions": json.dumps([MC, SHORT]),
+    "keys without quotes": '{test: {q1: {question: "What is 2 + 2?", correct: "1"}}}',
+    "very deep nesting": '{"test": {"q1": {"question": "x", "correct": "1", "deep": '
+                         + '{"a": ' * 600 + "1" + "}" * 600 + "}}}",
+    "nesting just over the limit": '{"test": {"q1": {"question": "x", "correct": "1", "deep": '
+                                   + '{"a": ' * 25 + "1" + "}" * 25 + "}}}",
 }
 
 
 def sent_as(raw):
     """The quiz the server sends for *raw*: normalized, answer key removed."""
     return json.dumps(chat._redact_quiz(chat._parse_quiz_json(raw)), ensure_ascii=False)
+
+
+def server_sends(raw):
+    """The text a student's page gets for *raw*, live or on reload."""
+    if chat._parse_quiz_json(raw):
+        return sent_as(raw)
+    if chat._carries_answer_key(raw):
+        return chat.UNREADABLE_QUIZ_MESSAGE
+    return raw
 
 
 class QuizShapeParsingTests(SimpleTestCase):
@@ -146,13 +162,27 @@ class QuizShapeParsingTests(SimpleTestCase):
             with self.subTest(name):
                 self.assertFalse(chat._carries_answer_key(raw))
 
-    def test_nesting_past_the_limit_never_carries_a_key_out(self):
+    def test_wrappers_nested_past_the_limit_never_carry_a_key_out(self):
         raw = '{"test": ' * 6 + json.dumps(FLAT) + "}" * 6
 
         if chat._parse_quiz_json(raw) is None:
             self.assertTrue(chat._carries_answer_key(raw))
         else:
             self.assertNotIn("correct", sent_as(raw))
+
+    def test_a_quiz_nested_far_deeper_than_a_quiz_is_not_a_quiz(self):
+        # Copying or walking it would raise RecursionError, a 500 on the reply
+        # and on every later reload of that chat.
+        for depth in (25, 600):
+            raw = ('{"test": {"q1": {"question": "x", "correct": "1", "deep": '
+                   + '{"a": ' * depth + "1" + "}" * depth + "}}}")
+            with self.subTest(depth=depth):
+                self.assertIsNone(chat._parse_quiz_json(raw))
+                self.assertTrue(chat._carries_answer_key(raw))
+
+    def test_a_normal_quiz_is_nowhere_near_the_depth_limit(self):
+        self.assertFalse(chat._too_deep(CANONICAL))
+        self.assertTrue(chat._too_deep([[[[[[1]]]]]], limit=3))
 
     def test_redacting_any_shape_removes_every_key(self):
         for name, raw in SHAPES.items():
@@ -332,12 +362,11 @@ READERS = (("chat.html", "extractQuizObject"), ("chat_history.html", "parseQuizJ
 
 
 class PagesDrawOnlyWhatTheServerSendsTests(SimpleTestCase):
-    def corpus(self):
-        return (list(SHAPES.values()) + list(NOT_QUIZZES.values())
-                + list(UNREADABLE_WITH_KEY.values()) + [sent_as(raw) for raw in SHAPES.values()])
-
     def test_a_page_draws_a_card_only_from_a_quiz_the_server_recognises_and_sends_as_it_is(self):
-        texts = self.corpus()
+        # Text the pages are handed: whatever the server sends for each reply.
+        # Raw model text is checked too where the server reads it as a quiz.
+        raws = list(SHAPES.values()) + list(NOT_QUIZZES.values())
+        texts = raws + [server_sends(raw) for raw in raws + list(UNREADABLE_WITH_KEY.values())]
         for template, entry in READERS:
             for text, draws in zip(texts, pages_draw(template, entry, texts)):
                 if draws:

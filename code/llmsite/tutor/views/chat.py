@@ -246,6 +246,9 @@ _NOT_JSON = object()
 _QUIZ_WRAPPER_KEYS = ("test", "quiz", "questions")
 _FLAT_QUESTION_KEY = re.compile(r"q\d+", re.IGNORECASE)
 _MAX_QUIZ_NESTING = 3
+# A real quiz is four levels deep. Anything far deeper is not one, and copying
+# or walking it would run out of stack.
+_MAX_QUIZ_DEPTH = 20
 
 
 def _loads_lenient(text):
@@ -325,6 +328,27 @@ def _has_question(questions) -> bool:
     return any(isinstance(question, dict) for question in questions.values())
 
 
+def _too_deep(value, limit=_MAX_QUIZ_DEPTH) -> bool:
+    """True if *value* has objects or lists nested more than *limit* deep.
+
+    Walked with a stack, not by recursion, since deep nesting is what it guards
+    against.
+    """
+    stack = [(value, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if isinstance(node, dict):
+            children = node.values()
+        elif isinstance(node, list):
+            children = node
+        else:
+            continue
+        if depth >= limit:
+            return True
+        stack.extend((child, depth + 1) for child in children)
+    return False
+
+
 def _parse_quiz_json(text: str):
     """
     Lenient parse of a quiz out of model text.
@@ -342,7 +366,7 @@ def _parse_quiz_json(text: str):
     if not isinstance(value, dict):
         return None
     found = _unwrap_questions(value)
-    if not found:
+    if not found or _too_deep(found[0]):
         return None
     return _with_title({"test": found[0]}, found[1])
 
@@ -423,7 +447,11 @@ def _try_extract_quiz_json(text: str):
 QUIZ_FAILED_MESSAGE = "I couldn't make a quiz this time. Please try again."
 
 
-_ANSWER_KEY_FIELD = re.compile(r"""[\\"']correct[\\"']+\s*:""")
+# `"correct":` (any quoting) anywhere, or a bare `correct:` right after a { or a
+# comma in text that has braces (a key written without quotes). A plain
+# "that is correct: 4" has neither.
+_ANSWER_KEY_QUOTED = re.compile(r"""[\\"']correct[\\"']+\s*:""")
+_ANSWER_KEY_BARE = re.compile(r"[{,]\s*correct\s*:")
 UNREADABLE_QUIZ_MESSAGE = "This quiz can't be shown."
 
 
@@ -434,8 +462,11 @@ def _carries_answer_key(text) -> bool:
     that did not parse as a quiz is withheld rather than guessed at, so a shape
     nobody thought of cannot carry a key to the browser.
     """
-    return (isinstance(text, str) and bool(_ANSWER_KEY_FIELD.search(text))
-            and _parse_quiz_json(text) is None)
+    if not isinstance(text, str):
+        return False
+    has_key = (_ANSWER_KEY_QUOTED.search(text)
+               or ("{" in text and _ANSWER_KEY_BARE.search(text)))
+    return bool(has_key) and _parse_quiz_json(text) is None
 
 
 def _is_unusable_quiz_reply(text: str) -> bool:
