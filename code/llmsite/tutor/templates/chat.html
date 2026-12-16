@@ -229,46 +229,25 @@
     return extractQuizObject(text);
   }
 
+  // A card is drawn only from the form the server sends: {"test": {...}} with
+  // at least one question that is an object. The server turns every other way
+  // the model writes a quiz into that form, and holds back its answer key.
+  // Reading more than that here would draw a card from text the server did not
+  // treat as a quiz, and so did not redact.
   function extractQuizObject(text) {
     const obj = tryParseJSON(text);
-    if (!obj) return null;
-
-    const unwrap = (v) => {
-      if (!v) return null;
-      if (typeof v === "object") return v;
-      if (typeof v === "string") return tryParseJSON(v) || null;
-      return null;
-    };
-
-    const quizVal = unwrap(obj.quiz) || unwrap(obj.test) || unwrap(obj.questions);
-    if (quizVal) return quizVal;
-
-    const keys = Object.keys(obj);
-    if (keys.some(k => /^q\d+$/i.test(k))) return obj;
-    return null;
+    const test = obj && obj.test;
+    if (!test || typeof test !== "object" || Array.isArray(test)) return null;
+    const isQuestion = (q) => !!q && typeof q === "object" && !Array.isArray(q);
+    return Object.values(test).some(isQuestion) ? test : null;
   }
 
+  // The text exactly as the server sent it, or null. No repairs: guessing at
+  // sloppy JSON is the server's job.
   function tryParseJSON(text) {
     if (!text || typeof text !== "string") return null;
-    // Well-formed JSON, which is what the server sends, parses as it is. The
-    // rewrites below are for sloppy model output and would corrupt a valid
-    // payload (an apostrophe inside a string, for one).
     try {
       return JSON.parse(text);
-    } catch (e) {}
-    let jsonText = text.trim();
-    jsonText = jsonText.replace(/[\n\r\t]/g, " ");
-    jsonText = jsonText.replace(/'([a-zA-Z0-9_]+)'\s*:/g, '"$1":');
-    jsonText = jsonText.replace(/: '([^']*)'/g, ': "$1"');
-    jsonText = jsonText.replace(/,\s*([}\]])/g, "$1");
-    let match = jsonText.match(/\{[\s\S]*\}/);
-    if (match) {
-      try {
-        return JSON.parse(match[0]);
-      } catch (e) {}
-    }
-    try {
-      return JSON.parse(jsonText);
     } catch (e) {
       return null;
     }
