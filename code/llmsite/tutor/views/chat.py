@@ -465,7 +465,11 @@ _KEY_NAME = "(?:" + "|".join(name.replace("_", "[_ -]?") for name in ANSWER_KEY_
 # a { or a comma in text that has braces (a key written without quotes). A
 # plain "that is correct: 4" has neither.
 _ANSWER_KEY_QUOTED = re.compile(r"""[\\"']""" + _KEY_NAME + r"""[\\"']+\s*:""", re.IGNORECASE)
-_ANSWER_KEY_BARE = re.compile(r"[{,]\s*" + _KEY_NAME + r"\s*:", re.IGNORECASE)
+_ANSWER_KEY_BARE = re.compile(r"[{,]\s*correct\s*:", re.IGNORECASE)
+# Any other name written without quotes only counts in text that also has a
+# `question` key: "\\frac{1}{2}, solution: x = 2" is ordinary maths, not a quiz.
+_ANSWER_KEY_BARE_OTHER = re.compile(r"[{,]\s*" + _KEY_NAME + r"\s*:", re.IGNORECASE)
+_QUESTION_KEY = re.compile(r"""[{,]\s*[\\"']*question[\\"']*\s*:""", re.IGNORECASE)
 UNREADABLE_QUIZ_MESSAGE = "This quiz can't be shown."
 
 
@@ -479,7 +483,8 @@ def _carries_answer_key(text) -> bool:
     if not isinstance(text, str):
         return False
     has_key = (_ANSWER_KEY_QUOTED.search(text)
-               or ("{" in text and _ANSWER_KEY_BARE.search(text)))
+               or ("{" in text and _ANSWER_KEY_BARE.search(text))
+               or (_QUESTION_KEY.search(text) and _ANSWER_KEY_BARE_OTHER.search(text)))
     return bool(has_key) and _parse_quiz_json(text) is None
 
 

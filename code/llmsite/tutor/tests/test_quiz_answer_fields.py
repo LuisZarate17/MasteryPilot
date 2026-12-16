@@ -194,6 +194,10 @@ class UnreadableAnswerFieldTests(SimpleTestCase):
             '{"name": "Sam", "keyword": "x"}',
             '{"answers_given": 3',
             "the correctness: high",
+            r"Half is \frac{1}{2}, solution: x = 2",
+            r"Use \sqrt{x}, explanation: it is the root",
+            "Step 1, then {a}, answer: 5",
+            "He said {hi}, rationale: none",
         ):
             with self.subTest(text):
                 self.assertFalse(chat._carries_answer_key(text))
