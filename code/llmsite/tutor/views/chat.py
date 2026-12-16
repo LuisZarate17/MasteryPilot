@@ -464,8 +464,11 @@ _KEY_NAME = "(?:" + "|".join(name.replace("_", "[_ -]?") for name in ANSWER_KEY_
 # A name followed by a colon, quoted (any quoting) anywhere, or bare right after
 # a { or a comma in text that has braces (a key written without quotes). A
 # plain "that is correct: 4" has neither.
-_ANSWER_KEY_QUOTED = re.compile(r"""[\\"']""" + _KEY_NAME + r"""[\\"']+\s*:""", re.IGNORECASE)
+_ANSWER_KEY_QUOTED = re.compile(r"""[\\"']correct[\\"']+\s*:""", re.IGNORECASE)
 _ANSWER_KEY_BARE = re.compile(r"[{,]\s*correct\s*:", re.IGNORECASE)
+# Every other name needs a brace in the text too: an unreadable quiz always has
+# one, and ordinary prose such as 'The "Answer": 5' does not.
+_ANSWER_KEY_QUOTED_OTHER = re.compile(r"""[\\"']""" + _KEY_NAME + r"""[\\"']+\s*:""", re.IGNORECASE)
 # Any other name written without quotes only counts in text that also has a
 # `question` key: "\\frac{1}{2}, solution: x = 2" is ordinary maths, not a quiz.
 _ANSWER_KEY_BARE_OTHER = re.compile(r"[{,]\s*" + _KEY_NAME + r"\s*:", re.IGNORECASE)
@@ -476,14 +479,16 @@ UNREADABLE_QUIZ_MESSAGE = "This quiz can't be shown."
 def _carries_answer_key(text) -> bool:
     """True if *text* is not a quiz this module can read but has an answer key.
 
-    The last line of defence for the key: a `"correct":` field in something
-    that did not parse as a quiz is withheld rather than guessed at, so a shape
-    nobody thought of cannot carry a key to the browser.
+    The last line of defence for the key: a `"correct":` field, or another
+    answer field named in ANSWER_KEY_NAMES, in something that did not parse as
+    a quiz is withheld rather than guessed at, so a shape nobody thought of
+    cannot carry a key to the browser.
     """
     if not isinstance(text, str):
         return False
     has_key = (_ANSWER_KEY_QUOTED.search(text)
-               or ("{" in text and _ANSWER_KEY_BARE.search(text))
+               or ("{" in text and (_ANSWER_KEY_BARE.search(text)
+                                    or _ANSWER_KEY_QUOTED_OTHER.search(text)))
                or (_QUESTION_KEY.search(text) and _ANSWER_KEY_BARE_OTHER.search(text)))
     return bool(has_key) and _parse_quiz_json(text) is None
 

@@ -198,6 +198,10 @@ class UnreadableAnswerFieldTests(SimpleTestCase):
             r"Use \sqrt{x}, explanation: it is the root",
             "Step 1, then {a}, answer: 5",
             "He said {hi}, rationale: none",
+            'The "Answer": 5',
+            "the 'solution': x = 3",
+            'A good "Explanation": add the tops.',
+            "Here is the \"rationale\": it adds up.",
         ):
             with self.subTest(text):
                 self.assertFalse(chat._carries_answer_key(text))
