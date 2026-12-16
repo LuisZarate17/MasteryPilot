@@ -242,58 +242,133 @@ def _load_messages_from_db(session):
     return [{"role": c.role, "content": c.message} for c in chats]
 
 
+_NOT_JSON = object()
+_QUIZ_WRAPPER_KEYS = ("test", "quiz", "questions")
+_FLAT_QUESTION_KEY = re.compile(r"q\d+", re.IGNORECASE)
+_MAX_QUIZ_NESTING = 3
+# A real quiz is four levels deep. Anything far deeper is not one, and copying
+# or walking it would run out of stack.
+_MAX_QUIZ_DEPTH = 20
+
+
+def _loads_lenient(text):
+    """The JSON value in *text*, repairing sloppy model output, or _NOT_JSON.
+
+    Tries the text as it is, then single quotes written as keys and values
+    (the repair the chat pages used to make), then every quote swapped. A raw
+    newline or tab inside a string is accepted as it is (strict=False).
+    """
+    repaired = re.sub(r"'([A-Za-z0-9_]+)'\s*:", r'"\1":', text)
+    repaired = re.sub(r":\s*'([^']*)'", r': "\1"', repaired)
+    attempts = (
+        text,
+        re.sub(r",\s*([}\]])", r"\1", repaired),
+        re.sub(r",\s*([}\]])", r"\1", text.replace("'", '"')),
+    )
+    for attempt in attempts:
+        try:
+            return json.loads(attempt, strict=False)
+        except (ValueError, RecursionError):
+            continue
+    return _NOT_JSON
+
+
+def _json_in_text(text: str):
+    """The JSON value model *text* carries, or _NOT_JSON.
+
+    Handles a fenced code block and commentary around the value: it is the
+    whole text, or else the largest {...} inside it.
+    """
+    m = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text, re.IGNORECASE)
+    candidate = (m.group(1) if m else text).strip()
+    value = _loads_lenient(candidate)
+    if value is _NOT_JSON:
+        brace_match = re.search(r"\{[\s\S]*\}", candidate)
+        if brace_match:
+            value = _loads_lenient(brace_match.group(0))
+    return value
+
+
+def _unwrap_questions(value, depth=0):
+    """(questions, title) found in *value*, or None.
+
+    *questions* maps a question id to its question. The model writes the same
+    quiz many ways: questions in an object or in a list (numbered q1, q2 ...
+    here), under "test", "quiz" or "questions", the whole thing wrapped in a
+    string, or no wrapper at all with q1, q2 as the top-level keys. A quiz needs
+    at least one question that is an object.
+    """
+    if depth > _MAX_QUIZ_NESTING:
+        return None
+    if isinstance(value, str):
+        inner = _json_in_text(value)
+        return None if inner is _NOT_JSON else _unwrap_questions(inner, depth + 1)
+    if isinstance(value, list):
+        questions = {f"q{i}": item for i, item in enumerate(value, 1)}
+        return (questions, "") if _has_question(questions) else None
+    if not isinstance(value, dict):
+        return None
+
+    title = _clean_quiz_title(value.get("title"))
+    for key in _QUIZ_WRAPPER_KEYS:
+        if value.get(key):
+            found = _unwrap_questions(value[key], depth + 1)
+            if found:
+                return found[0], title or found[1]
+
+    # No wrapper. At the top only q1, q2 ... keys make questions; below a
+    # wrapper the object is the questions, a title beside them aside.
+    if depth == 0 and not any(_FLAT_QUESTION_KEY.fullmatch(k) for k in value):
+        return None
+    questions = {k: v for k, v in value.items() if k != "title"}
+    return (questions, title) if _has_question(questions) else None
+
+
+def _has_question(questions) -> bool:
+    return any(isinstance(question, dict) for question in questions.values())
+
+
+def _too_deep(value, limit=_MAX_QUIZ_DEPTH) -> bool:
+    """True if *value* has objects or lists nested more than *limit* deep.
+
+    Walked with a stack, not by recursion, since deep nesting is what it guards
+    against.
+    """
+    stack = [(value, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if isinstance(node, dict):
+            children = node.values()
+        elif isinstance(node, list):
+            children = node
+        else:
+            continue
+        if depth >= limit:
+            return True
+        stack.extend((child, depth + 1) for child in children)
+    return False
+
+
 def _parse_quiz_json(text: str):
     """
-    Lenient parse of a quiz-shaped JSON object out of model text.
+    Lenient parse of a quiz out of model text.
     Handles fenced code blocks and extraneous surrounding text.
     Returns a normalized dict like {"test": {...}}, with a "title" beside "test"
     when the model gave one, or None. Does not check that
-    the quiz is usable: _try_extract_quiz_json does. This one is for deciding
-    whether a stored message *looks like* a quiz, which the client does just as
-    loosely, so that an answer key is never left unredacted because a quiz was
-    malformed.
+    the quiz is usable: _try_extract_quiz_json does. This one decides whether
+    a message *looks like* a quiz, and it is the only place that decides: the
+    chat pages draw a card only from the normalized form this returns, so an
+    answer key is never left unredacted because a quiz was shaped unusually.
     """
     if not text or not isinstance(text, str):
         return None
-
-    # If text contains a fenced ```json or ``` block, prefer content inside the fences
-    m = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text, re.IGNORECASE)
-    candidate = m.group(1) if m else text
-
-    # Extract the largest {...} substring (in case the model included surrounding commentary)
-    brace_match = re.search(r"\{[\s\S]*\}", candidate)
-    if not brace_match:
+    value = _json_in_text(text)
+    if not isinstance(value, dict):
         return None
-    json_text = brace_match.group(0)
-
-    try:
-        obj = json.loads(json_text)
-    except Exception:
-        # Try a relaxed replacement of single quotes -> double quotes and remove trailing commas
-        jt = json_text.replace("'", '"')
-        jt = re.sub(r",\s*([}\]])", r"\1", jt)
-        try:
-            obj = json.loads(jt)
-        except Exception:
-            return None
-
-    # Normalize: prefer object.test / quiz / questions or treat top-level q1/q2 keys as test
-    title = _clean_quiz_title(obj.get("title"))
-    test = (obj.get("test") or obj.get("quiz") or obj.get("questions"))
-    if test and isinstance(test, dict):
-        # A title the model put inside "test" is not a question either.
-        if isinstance(test.get("title"), str):
-            title = title or _clean_quiz_title(test["title"])
-            test = {k: v for k, v in test.items() if k != "title"}
-        return _with_title({"test": test}, title)
-
-    keys = list(obj.keys())
-    if keys and any(k.lower().startswith("q") for k in keys):
-        # A title beside flat q1/q2 keys is not a question.
-        flat = {k: v for k, v in obj.items() if k != "title"}
-        return _with_title({"test": flat}, title)
-
-    return None
+    found = _unwrap_questions(value)
+    if not found or _too_deep(found[0]):
+        return None
+    return _with_title({"test": found[0]}, found[1])
 
 
 QUIZ_TITLE_MAX = 80
@@ -372,17 +447,41 @@ def _try_extract_quiz_json(text: str):
 QUIZ_FAILED_MESSAGE = "I couldn't make a quiz this time. Please try again."
 
 
+# `"correct":` (any quoting) anywhere, or a bare `correct:` right after a { or a
+# comma in text that has braces (a key written without quotes). A plain
+# "that is correct: 4" has neither.
+_ANSWER_KEY_QUOTED = re.compile(r"""[\\"']correct[\\"']+\s*:""")
+_ANSWER_KEY_BARE = re.compile(r"[{,]\s*correct\s*:")
+UNREADABLE_QUIZ_MESSAGE = "This quiz can't be shown."
+
+
+def _carries_answer_key(text) -> bool:
+    """True if *text* is not a quiz this module can read but has an answer key.
+
+    The last line of defence for the key: a `"correct":` field in something
+    that did not parse as a quiz is withheld rather than guessed at, so a shape
+    nobody thought of cannot carry a key to the browser.
+    """
+    if not isinstance(text, str):
+        return False
+    has_key = (_ANSWER_KEY_QUOTED.search(text)
+               or ("{" in text and _ANSWER_KEY_BARE.search(text)))
+    return bool(has_key) and _parse_quiz_json(text) is None
+
+
 def _is_unusable_quiz_reply(text: str) -> bool:
     """True if *text* is a set of quiz questions that cannot be graded.
 
     The client draws a card from any reply with question entries in it. A card
     with no Quiz row behind it is graded against whatever quiz is still active
-    (an older one the student skipped), or against none. Something with no
-    question entry in it is not a card and is not caught here.
+    (an older one the student skipped), or against none. A reply that is not
+    quiz-shaped but still carries an answer key counts too: it is not sent.
+    Something with no question entry and no key is not a card and is not
+    caught here.
     """
     parsed = _parse_quiz_json(text)
     if not parsed:
-        return False
+        return _carries_answer_key(text)
     test = parsed.get("test")
     has_questions = isinstance(test, dict) and any(
         isinstance(value, dict) for value in test.values())
@@ -396,11 +495,18 @@ def _redact_quiz(quiz_json):
     quiz and the teacher's view keep `correct`.
     """
     redacted = copy.deepcopy(quiz_json)
-    test = redacted.get("test") if isinstance(redacted, dict) else None
-    if isinstance(test, dict):
-        for qdata in test.values():
-            if isinstance(qdata, dict):
-                qdata.pop("correct", None)
+
+    def strip(value):
+        # At every depth, not only on each question: a wrapper the parser gave
+        # up on is still a key to hide.
+        if isinstance(value, dict):
+            value.pop("correct", None)
+            value = list(value.values())
+        if isinstance(value, list):
+            for item in value:
+                strip(item)
+
+    strip(redacted)
     return redacted
 
 
@@ -1271,10 +1377,15 @@ def api_session_messages(request, session_id):
     # or one whose quiz is unanswered, is redacted: a mismatch costs the
     # student a highlight and never leaks a key.
     hide_unanswered_keys = session.owner_id == request.user.id
-    if hide_unanswered_keys:
-        for message, (parsed, quiz) in zip(messages, paired):
-            if parsed and not (quiz and answer_of[quiz.id] is not None):
-                message["text"] = json.dumps(_redact_quiz(parsed), ensure_ascii=False)
+    for message, (parsed, quiz) in zip(messages, paired):
+        if parsed:
+            # Always the normalized quiz, the shape the pages draw a card from.
+            answered = quiz is not None and answer_of[quiz.id] is not None
+            shown = parsed if answered or not hide_unanswered_keys else _redact_quiz(parsed)
+            message["text"] = json.dumps(shown, ensure_ascii=False)
+        elif (hide_unanswered_keys and message["role"] != "user"
+                and _carries_answer_key(message["text"])):
+            message["text"] = UNREADABLE_QUIZ_MESSAGE
 
     quiz_attempts = []
     for quiz, quiz_answer in zip(quizzes, quiz_answers):
