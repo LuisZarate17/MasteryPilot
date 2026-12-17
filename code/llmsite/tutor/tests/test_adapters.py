@@ -1198,3 +1198,74 @@ class GenerateLockTests(SimpleTestCase):
         self.assertFalse(any(thread.is_alive() for thread in threads))
         self.assertEqual(results, ["reply", "reply"])
         self.assertEqual(most, 1)
+
+
+class ModelLoadTests(SimpleTestCase):
+    """init_model names the dtype it loads the model in.
+
+    transformers 4.x loaded the layers that 4-bit quantization leaves alone in
+    float16; 5.x follows the checkpoint, which is bfloat16 for Qwen3. Left
+    implicit, the upgrade mixed bfloat16 with the float16 compute dtype and
+    made real generation measurably slower. No model loads here, so stand-ins for
+    transformers, torch and dotenv record what init_model asks of them.
+    """
+
+    FLOAT16 = object()
+
+    def setUp(self):
+        self.model_kwargs = {}
+        self.quant_kwargs = {}
+        test = self
+
+        class FakeModel:
+            def eval(self):
+                return self
+
+        class FakeBitsAndBytesConfig:
+            def __init__(self, **kwargs):
+                test.quant_kwargs.update(kwargs)
+
+        def load_model(model_id, **kwargs):
+            test.model_kwargs.update(kwargs)
+            return FakeModel()
+
+        fake_transformers = SimpleNamespace(
+            AutoConfig=SimpleNamespace(from_pretrained=lambda model_id: SimpleNamespace()),
+            AutoTokenizer=SimpleNamespace(
+                from_pretrained=lambda model_id, **kwargs: SimpleNamespace(
+                    pad_token_id=0, eos_token_id=1
+                )
+            ),
+            AutoModelForCausalLM=SimpleNamespace(from_pretrained=load_model),
+            BitsAndBytesConfig=FakeBitsAndBytesConfig,
+        )
+        fake_torch = SimpleNamespace(
+            float16=self.FLOAT16,
+            bfloat16=object(),
+            float32=object(),
+            __version__="0.0",
+            cuda=SimpleNamespace(is_available=lambda: False),
+        )
+        patcher = mock.patch.dict(sys.modules, {
+            "transformers": fake_transformers,
+            "torch": fake_torch,
+            "dotenv": SimpleNamespace(load_dotenv=lambda: None),
+        })
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_model_is_loaded_in_float16(self):
+        get_adapter("qwen").init_model()
+
+        self.assertIs(self.model_kwargs["dtype"], self.FLOAT16)
+
+    def test_the_loaded_dtype_matches_the_4bit_compute_dtype(self):
+        get_adapter("qwen").init_model()
+
+        self.assertIs(self.model_kwargs["dtype"], self.quant_kwargs["bnb_4bit_compute_dtype"])
+
+    def test_the_model_is_still_quantized_and_placed_by_accelerate(self):
+        get_adapter("qwen").init_model()
+
+        self.assertIn("quantization_config", self.model_kwargs)
+        self.assertEqual(self.model_kwargs["device_map"], "auto")

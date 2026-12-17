@@ -578,10 +578,17 @@ class Adapter:
             bnb_4bit_use_double_quant=True,
         )
 
+        # dtype is named, not left to the library: transformers 4.x loaded the
+        # layers that 4-bit leaves unquantized (embeddings, norms) in float16,
+        # but 5.x follows the checkpoint's dtype, which is bfloat16 for Qwen3.
+        # That mixed bfloat16 with the float16 compute dtype above and made
+        # generation measurably slower on an RTX 5070 Ti (about 13-38% across
+        # the runs measured). `dtype` is accepted by both 4.57 and 5.x.
         model = AutoModelForCausalLM.from_pretrained(
             model_id,
             quantization_config=quant_config,
             device_map="auto",
+            dtype=torch.float16,
         )
 
         # One line rather than eight. These are the facts that explain a bad
