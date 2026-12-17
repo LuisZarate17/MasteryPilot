@@ -133,7 +133,9 @@ class RedactionKeepsOnlyWhatTheCardDrawsTests(SimpleTestCase):
     def test_a_question_field_that_is_not_text_is_dropped(self):
         shown = chat._redact_quiz({"test": {"q1": {"question": {"answer": MARK}, "type": ["x"]}}})
 
-        self.assertEqual(shown, {"test": {"q1": {}}})
+        # No text for the question; the type is the standard one, never the model's value.
+        self.assertEqual(shown, {"test": {"q1": {"type": "short-answer"}}})
+        self.assertNotIn(MARK, json.dumps(shown))
 
     def test_the_original_is_left_alone(self):
         original = quiz_with("explanation")
