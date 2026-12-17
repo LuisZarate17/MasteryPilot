@@ -44,10 +44,15 @@ sentence-transformers==5.7.0
 python-docx==1.2.0
 
 # Local model adapters (code/llmsite/languagemodel.py).
-# transformers is held below 5.0 deliberately: the adapters were written and
-# demoed against the 4.x API and have not been revalidated against 5.x.
+# transformers 5.17.0 fixes GHSA-29pf-2h5f-8g72, -fgcw-684q-jj6r, -xrqw-3rrv-vx5w,
+# -x9r9-c232-4q39 and -69w3-r845-3855. It was held below 5.0 until 2026-12 as a
+# precaution, not because of a known incompatibility. Checked on CPU for the
+# default qwen family: identical chat template and token ids, identical
+# retrieval scores. A Llama-2-style SentencePiece tokenizer (the kind Mistral
+# uses) was seen to encode differently on 5.x (the token after <s>); mistral
+# and llama were not revalidated.
 torch==2.10.0
-transformers==4.57.6
+transformers==5.17.0
 accelerate==1.14.0
 bitsandbytes==0.50.0
 
