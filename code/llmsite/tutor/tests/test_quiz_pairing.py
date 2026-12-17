@@ -161,7 +161,7 @@ class QuizPairingTests(MasteryPilotTestCase):
             "title": "Fractions \u00bd",
             "test": {
                 "q1": self.mc_question("What is \u00bd + \u00bd?", ["1", "2", "3", "4"], "0"),
-                "q2": {"type": "short-answer", "question": "Name a fraction."},
+                "q2": {"type": "short-answer", "question": "Name a fraction.", "correct": "1/2"},
             },
         })
         text = _maybe_persist_quiz(self.session, reply)

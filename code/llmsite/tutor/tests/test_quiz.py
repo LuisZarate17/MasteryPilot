@@ -17,6 +17,7 @@ import json
 
 from ..models import Quiz, QuizAnswer
 from ..views.chat import (
+    _option_text,
     _is_duplicate_quiz,
     _looks_like_quiz_request,
     _maybe_persist_quiz,
@@ -186,15 +187,11 @@ class QuizGradingTests(MasteryPilotTestCase):
         self.assertFalse(graded["q2"]["isCorrect"])
 
     def test_out_of_range_correct_index_falls_back_to_the_raw_value(self):
-        self.make_quiz(
-            self.session,
-            {"q1": self.mc_question(answers=["a", "b"], correct="9")},
-        )
+        # Grading no longer reaches this for a stored quiz (it is not graded at
+        # all, see test_quiz_short_answer_key), so the fallback is pinned here.
+        qdata = self.mc_question(answers=["a", "b"], correct="9")
 
-        self.grade("1")
-
-        graded = QuizAnswer.objects.get(quiz__session=self.session).graded_json
-        self.assertEqual(graded["q1"]["correctAnswer"], "9")
+        self.assertEqual(_option_text(qdata, "9", 0), "9")
 
     def test_response_reports_per_question_feedback(self):
         self.make_quiz(
