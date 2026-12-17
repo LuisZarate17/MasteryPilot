@@ -26,6 +26,7 @@ from ..models import Quiz, QuizAnswer, Section
 from ..views import chat
 from .base import MasteryPilotTestCase
 from .test_chat import LoadedModel
+from .test_quiz_card import BUILD, run_card
 from .test_quiz_shapes import Scripted
 
 CHOICE_SPELLINGS = (
@@ -353,3 +354,28 @@ class LiveAndReloadTests(MasteryPilotTestCase):
         shown = json.loads(quiz_message["text"])["test"]
         self.assertEqual(shown["q1"]["type"], "multiple-choice")
         self.assertEqual(shown["q1"]["correct"], "1")
+
+
+class CardDrawsEveryQuestionTests(SimpleTestCase):
+    """What the page's card (run under Node) makes of what the server sends."""
+
+    def test_every_question_gets_an_input_whatever_its_type_was_spelled(self):
+        quiz = quiz_of(
+            mc(), mc(type="Multiple Choice"), mc(type="true-false"), mc(type=5),
+            typed(), typed(type="Short Answer"), typed(type="short_answer"), typed(type=None),
+        )
+        sent = chat._redact_quiz(quiz)["test"]
+
+        out = run_card(BUILD + """
+        console.log(JSON.stringify({
+          fieldsets: byTag(form, "FIELDSET").length,
+          radios: byTag(form, "INPUT").filter(i => i.type === "radio").length,
+          text: byTag(form, "INPUT").filter(i => i.type === "text").length,
+          count: byClass(form, "quiz-count")[0].textContent,
+        }));
+        """, {"quiz": sent, "title": "T"})
+
+        self.assertEqual(out["fieldsets"], 8)
+        self.assertEqual(out["radios"], 4 * 3)
+        self.assertEqual(out["text"], 4)
+        self.assertEqual(out["count"], "0 of 8 answered")
