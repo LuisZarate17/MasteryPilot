@@ -11,6 +11,7 @@ from datetime import timedelta
 from decimal import Decimal
 import json
 import logging
+import math
 import random
 import re
 import threading
@@ -403,6 +404,20 @@ def _valid_correct_index(correct, answers) -> bool:
     return bool(re.fullmatch(r"\d+", text)) and int(text) < len(answers)
 
 
+def _has_usable_key(correct) -> bool:
+    """True if *correct* is a key a typed answer can be graded against.
+
+    Text with something in it, or a number (0 is a real answer). True and
+    False count as numbers here, and grading turns them into the text "True" and
+    "False". A missing key, None, blank text, a list or a dict is not one:
+    grading would compare every answer with the text "None" (or nothing) and
+    mark it wrong.
+    """
+    if isinstance(correct, (int, float)):
+        return math.isfinite(correct)
+    return isinstance(correct, str) and bool(correct.strip())
+
+
 def _is_usable_quiz(quiz_json) -> bool:
     """A quiz the student can actually be asked and graded on.
 
@@ -411,7 +426,8 @@ def _is_usable_quiz(quiz_json) -> bool:
     list) must have a non-empty list of options and a `correct` that is an
     in-range 0-based index; otherwise grading would mark every attempt wrong.
     A question with no `answers` list and not typed multiple-choice (short
-    answer) only needs its text.
+    answer) needs its text and a `correct` that can be typed (_has_usable_key):
+    a key written only as `answer` or `explanation` is not read as one.
     """
     test = (quiz_json or {}).get("test")
     if not isinstance(test, dict) or not test:
@@ -433,6 +449,8 @@ def _is_usable_quiz(quiz_json) -> bool:
                 return False
             if not _valid_correct_index(qdata.get("correct"), answers):
                 return False
+        elif not _has_usable_key(qdata.get("correct")):
+            return False
     return True
 
 
@@ -1580,6 +1598,19 @@ def api_grade_quiz(request):
         })
     
     quiz_obj = quiz.quiz_json
+    # A quiz stored before its questions were checked at creation can still be
+    # active. Grading it would score every answer against a missing key, mark it
+    # wrong and feed the dashboard average, so it is closed unscored instead.
+    if not _is_usable_quiz(quiz_obj):
+        quiz.status = "submitted"
+        quiz.ended_at = timezone.now()
+        quiz.save(update_fields=["status", "ended_at"])
+        return JsonResponse({
+            "ok": True,
+            "model_text": "No active quiz",
+            "error": True
+        })
+
     test = (quiz_obj or {}).get("test") or {}
     q_items = list(test.items())
 

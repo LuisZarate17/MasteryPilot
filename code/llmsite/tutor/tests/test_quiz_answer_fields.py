@@ -50,9 +50,13 @@ def quiz_with(field):
 
 
 def short_answer_with(field):
-    """A short-answer question whose only key is *field*: no `correct` at all."""
+    """A short-answer question that carries *field* beside its real `correct`.
+
+    A short answer with no `correct` at all is not a usable quiz (see
+    test_quiz_short_answer_key), so a card is only ever drawn for this one.
+    """
     return {"test": {"q1": {"question": "What is 3 + 3?", "type": "short-answer",
-                            field: MARK + field}}}
+                            "correct": "6", field: MARK + field}}}
 
 
 def beside_the_question(field):
