@@ -404,6 +404,50 @@ def _valid_correct_index(correct, answers) -> bool:
     return bool(re.fullmatch(r"\d+", text)) and int(text) < len(answers)
 
 
+def _declared_type(qdata) -> str:
+    """The question's `type` as lowercase words joined by hyphens.
+
+    "Multiple Choice", "multiple_choice" and " MULTIPLE-CHOICE " all read
+    "multiple-choice"; a missing or non-text type reads "".
+    """
+    declared = qdata.get("type")
+    if not isinstance(declared, str):
+        return ""
+    return re.sub(r"[\s_]+", "-", declared.strip().lower())
+
+
+def _card_type(qdata) -> str:
+    """"multiple-choice" or "short-answer": what the card draws for *qdata*.
+
+    The one place that reads a question's type, so the card, the usable check
+    and the grader cannot disagree. A question that says it is short-answer is;
+    one that says it is multiple-choice, or has an `answers` list whatever it
+    says (or does not say), is a choice question; anything else is typed.
+    """
+    declared = _declared_type(qdata)
+    if declared == "short-answer":
+        return "short-answer"
+    if declared == "multiple-choice" or isinstance(qdata.get("answers"), list):
+        return "multiple-choice"
+    return "short-answer"
+
+
+def _with_card_types(quiz_json):
+    """*quiz_json* with every question's `type` set to what the card draws.
+
+    A copy: the stored quiz keeps the words the model wrote, because pairing a
+    chat message with its quiz compares them. For a quiz sent whole (after it
+    is answered, or to staff), so the result card reads the standard type.
+    """
+    test = (quiz_json or {}).get("test")
+    if not isinstance(test, dict):
+        return quiz_json
+    return {**quiz_json, "test": {
+        qid: {**qdata, "type": _card_type(qdata)} if isinstance(qdata, dict) else qdata
+        for qid, qdata in test.items()
+    }}
+
+
 def _has_usable_key(correct) -> bool:
     """True if *correct* is a key a typed answer can be graded against.
 
@@ -439,7 +483,7 @@ def _is_usable_quiz(quiz_json) -> bool:
         if not isinstance(question, str) or not question.strip():
             return False
         answers = qdata.get("answers")
-        is_mc = str(qdata.get("type", "")).strip().lower() == "multiple-choice"
+        is_mc = _declared_type(qdata) == "multiple-choice"
         if is_mc or isinstance(answers, list):
             if not isinstance(answers, list) or not answers:
                 return False
@@ -561,9 +605,9 @@ def _redact_quiz(quiz_json):
         if not isinstance(qdata, dict):
             continue
         question = {}
-        for field in ("question", "type"):
-            if isinstance(qdata.get(field), str):
-                question[field] = qdata[field]
+        if isinstance(qdata.get("question"), str):
+            question["question"] = qdata["question"]
+        question["type"] = _card_type(qdata)
         if isinstance(qdata.get("answers"), list):
             question["answers"] = [
                 answer if _is_plain_answer(answer) else "" for answer in qdata["answers"]
@@ -1283,9 +1327,9 @@ _OPTION_NUMBER = re.compile(r"\d{1,9}")
 def _is_choice_question(qdata) -> bool:
     """True if the student answers *qdata* by picking one of its options.
 
-    The card draws radio buttons for a question with an `answers` list unless
-    its type says otherwise, and a text box for a `short-answer` one. Only a
-    choice question has option numbers: the radio value is 1-based, the
+    That is _card_type: radio buttons for a question with an `answers` list
+    unless it says it is short-answer, a text box for the rest. Only a choice
+    question has option numbers: the radio value is 1-based, the
     model's `correct` is 0-based. A typed answer is never an option number.
     """
     if not isinstance(qdata, dict):
@@ -1293,7 +1337,7 @@ def _is_choice_question(qdata) -> bool:
     answers = qdata.get("answers")
     if not isinstance(answers, list) or not answers:
         return False
-    return str(qdata.get("type") or "").strip().lower() in ("multiple-choice", "")
+    return _card_type(qdata) == "multiple-choice"
 
 
 def _option_text(qdata, raw, base):
@@ -1443,7 +1487,8 @@ def api_session_messages(request, session_id):
         if parsed:
             # Always the normalized quiz, the shape the pages draw a card from.
             answered = quiz is not None and answer_of[quiz.id] is not None
-            shown = parsed if answered or not hide_unanswered_keys else _redact_quiz(parsed)
+            shown = (_with_card_types(parsed) if answered or not hide_unanswered_keys
+                     else _redact_quiz(parsed))
             message["text"] = json.dumps(shown, ensure_ascii=False)
         elif (hide_unanswered_keys and message["role"] != "user"
                 and _carries_answer_key(message["text"])):
@@ -1710,6 +1755,6 @@ def api_grade_quiz(request):
     return JsonResponse({
         "ok": True,
         "model_text": feedback_json,
-        "quiz": test,
+        "quiz": _with_card_types({"test": test})["test"],
         "items": _quiz_attempt_items(test, quiz_answer),
     })
