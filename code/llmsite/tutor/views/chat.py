@@ -9,7 +9,6 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods
 from datetime import timedelta
 from decimal import Decimal
-import copy
 import json
 import logging
 import random
@@ -428,6 +427,10 @@ def _is_usable_quiz(quiz_json) -> bool:
         if is_mc or isinstance(answers, list):
             if not isinstance(answers, list) or not answers:
                 return False
+            # An option the card cannot draw as text is no option; the question
+            # could be asked but never answered the way the key expects.
+            if not all(_is_plain_answer(answer) for answer in answers):
+                return False
             if not _valid_correct_index(qdata.get("correct"), answers):
                 return False
     return True
@@ -447,25 +450,46 @@ def _try_extract_quiz_json(text: str):
 QUIZ_FAILED_MESSAGE = "I couldn't make a quiz this time. Please try again."
 
 
-# `"correct":` (any quoting) anywhere, or a bare `correct:` right after a { or a
-# comma in text that has braces (a key written without quotes). A plain
-# "that is correct: 4" has neither.
-_ANSWER_KEY_QUOTED = re.compile(r"""[\\"']correct[\\"']+\s*:""")
-_ANSWER_KEY_BARE = re.compile(r"[{,]\s*correct\s*:")
+# The names the model has been seen to give an answer key, written the way it
+# writes them: `correct_answer`, `correctAnswer` and `correct answer` all match.
+# Only text that cannot be read as a quiz is checked against these, because a
+# quiz that can be read is cut down to what the card draws instead. A bare
+# "key" is left out: it is far too common a word in ordinary JSON.
+ANSWER_KEY_NAMES = (
+    "correct", "answer", "correct_answer", "answer_key", "right_answer",
+    "solution", "explanation", "rationale", "correct_option", "correct_index",
+    "correct_choice",
+)
+_KEY_NAME = "(?:" + "|".join(name.replace("_", "[_ -]?") for name in ANSWER_KEY_NAMES) + ")"
+# A name followed by a colon, quoted (any quoting) anywhere, or bare right after
+# a { or a comma in text that has braces (a key written without quotes). A
+# plain "that is correct: 4" has neither.
+_ANSWER_KEY_QUOTED = re.compile(r"""[\\"']correct[\\"']+\s*:""", re.IGNORECASE)
+_ANSWER_KEY_BARE = re.compile(r"[{,]\s*correct\s*:", re.IGNORECASE)
+# Every other name needs a brace in the text too: an unreadable quiz always has
+# one, and ordinary prose such as 'The "Answer": 5' does not.
+_ANSWER_KEY_QUOTED_OTHER = re.compile(r"""[\\"']""" + _KEY_NAME + r"""[\\"']+\s*:""", re.IGNORECASE)
+# Any other name written without quotes only counts in text that also has a
+# `question` key: "\\frac{1}{2}, solution: x = 2" is ordinary maths, not a quiz.
+_ANSWER_KEY_BARE_OTHER = re.compile(r"[{,]\s*" + _KEY_NAME + r"\s*:", re.IGNORECASE)
+_QUESTION_KEY = re.compile(r"""[{,]\s*[\\"']*question[\\"']*\s*:""", re.IGNORECASE)
 UNREADABLE_QUIZ_MESSAGE = "This quiz can't be shown."
 
 
 def _carries_answer_key(text) -> bool:
     """True if *text* is not a quiz this module can read but has an answer key.
 
-    The last line of defence for the key: a `"correct":` field in something
-    that did not parse as a quiz is withheld rather than guessed at, so a shape
-    nobody thought of cannot carry a key to the browser.
+    The last line of defence for the key: a `"correct":` field, or another
+    answer field named in ANSWER_KEY_NAMES, in something that did not parse as
+    a quiz is withheld rather than guessed at, so a shape nobody thought of
+    cannot carry a key to the browser.
     """
     if not isinstance(text, str):
         return False
     has_key = (_ANSWER_KEY_QUOTED.search(text)
-               or ("{" in text and _ANSWER_KEY_BARE.search(text)))
+               or ("{" in text and (_ANSWER_KEY_BARE.search(text)
+                                    or _ANSWER_KEY_QUOTED_OTHER.search(text)))
+               or (_QUESTION_KEY.search(text) and _ANSWER_KEY_BARE_OTHER.search(text)))
     return bool(has_key) and _parse_quiz_json(text) is None
 
 
@@ -488,26 +512,46 @@ def _is_unusable_quiz_reply(text: str) -> bool:
     return has_questions and not _is_usable_quiz(parsed)
 
 
+def _is_plain_answer(value) -> bool:
+    """True if *value* is an option the card can draw: text or a number."""
+    return isinstance(value, (str, int, float)) and not isinstance(value, bool)
+
+
 def _redact_quiz(quiz_json):
-    """A deep copy of *quiz_json* without the answer key.
+    """What a student may be shown of *quiz_json* before answering it.
 
-    The student's browser is handed this until the quiz is graded; the stored
-    quiz and the teacher's view keep `correct`.
+    A list of what is let through, not of what is hidden: the model writes the
+    key as `correct`, `answer`, `correct_answer`, `explanation`, `solution` and
+    whatever it thinks of next, so only the fields the card draws are kept.
+    That is the title, and for each question its text, its type and its
+    options. The rest stays on the server: the stored quiz and the teacher's
+    view keep everything, and grading reads the stored quiz.
+
+    An option that is not text or a number is blanked, not kept: it is where a
+    key written as {"text": "4", "correct": true} would hide. The list keeps
+    its length, since the card numbers its radio buttons by position.
     """
-    redacted = copy.deepcopy(quiz_json)
-
-    def strip(value):
-        # At every depth, not only on each question: a wrapper the parser gave
-        # up on is still a key to hide.
-        if isinstance(value, dict):
-            value.pop("correct", None)
-            value = list(value.values())
-        if isinstance(value, list):
-            for item in value:
-                strip(item)
-
-    strip(redacted)
-    return redacted
+    if not isinstance(quiz_json, dict):
+        return {}
+    shown = {}
+    title = quiz_json.get("title")
+    if isinstance(title, str):
+        shown["title"] = title
+    shown["test"] = {}
+    test = quiz_json.get("test")
+    for qid, qdata in (test.items() if isinstance(test, dict) else ()):
+        if not isinstance(qdata, dict):
+            continue
+        question = {}
+        for field in ("question", "type"):
+            if isinstance(qdata.get(field), str):
+                question[field] = qdata[field]
+        if isinstance(qdata.get("answers"), list):
+            question["answers"] = [
+                answer if _is_plain_answer(answer) else "" for answer in qdata["answers"]
+            ]
+        shown["test"][qid] = question
+    return shown
 
 
 def _quiz_questions(quiz_json):
