@@ -33,6 +33,9 @@
 
 # RAG retrieval (code/llmsite/rag.py)
 numpy==2.5.1
+# pypdf, not PyPDF2: PyPDF2 is abandoned (last release 3.0.1) and loops forever on a
+# PDF whose content stream ends in a bare % comment (CVE-2023-36464). pypdf 7.x needs
+# Python 3.10+. An old install keeps PyPDF2 until `pip uninstall PyPDF2`.
 pypdf==7.4.1
 faiss-cpu==1.15.0
 sentence-transformers==5.7.0

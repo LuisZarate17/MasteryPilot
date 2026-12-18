@@ -1568,7 +1568,9 @@ class RealPdfTests(RagTestCase):
         with open(path, "wb") as handle:
             handle.write(b"not really a pdf")
 
-        with self.assertRaises(Exception):
+        from pypdf.errors import PyPdfError
+
+        with self.assertRaises(PyPdfError):
             rag._extract_pdf(path)
 
     def test_a_content_stream_ending_in_a_comment_does_not_hang(self):
