@@ -1,6 +1,6 @@
 """Curriculum retrieval: chunking, embedding, FAISS index, search.
 
-sentence-transformers, faiss, numpy and PyPDF2 are imported *inside* the
+sentence-transformers, faiss, numpy and pypdf are imported *inside* the
 methods that need them, mirroring languagemodel.py. They live in
 requirements-llm.txt, which is optional and is not installed for the test
 suite, so importing this module must not drag them in — the embedder alone
@@ -373,7 +373,7 @@ def _extract_md(filepath):
 
 
 def _extract_pdf(filepath):
-    from PyPDF2 import PdfReader
+    from pypdf import PdfReader
 
     reader = PdfReader(filepath)
     # Joined with a blank line, not with nothing. An empty separator fused the
