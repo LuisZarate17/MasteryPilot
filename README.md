@@ -225,10 +225,13 @@ upload, progress tracking. Chat responses need the local inference and RAG
 stack, which is a separate install of roughly 3–5 GB:
 
 ```
+pip install torch==2.13.0 --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements-llm.txt
 ```
 
-For an NVIDIA GPU, install torch from PyTorch's index first:
+The first line keeps pip from pulling PyPI's default torch wheel, which is a
+much larger CUDA 13.0 build on Linux. For an NVIDIA GPU, install torch from a
+CUDA index instead:
 
 ```
 pip install torch==2.13.0 --index-url https://download.pytorch.org/whl/cu130
@@ -241,8 +244,7 @@ kernel launch on any Blackwell card (RTX 50-series) with `no kernel image
 available for device`. cu130 covers `sm_75` (Turing, RTX 20-series) upward and
 needs an NVIDIA driver from the 580 branch or newer. For an older card (GTX 900
 or 10-series, V100), use `cu126` in the first command instead: cu130 has no
-kernels for it. PyTorch lists cu126 for those cards; it is not tested here. On
-a host with no NVIDIA GPU, use `https://download.pytorch.org/whl/cpu` instead.
+kernels for it. PyTorch lists cu126 for those cards; it is not tested here.
 
 The model itself is downloaded from Hugging Face the first time a student
 starts a session or sends a message — about 8 GB for the default Qwen3-4B — so

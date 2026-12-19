@@ -61,7 +61,8 @@ python-docx==1.2.0
 # torch 2.13.0 is the first release outside GHSA-rrmf-rvhw-rf47 (torch.jit.script,
 # which the app never calls). accelerate stays at 1.14.0 on purpose: GHSA-4j2p-28q2-5m79
 # has no fix in any release (upstream declined it), and nothing here calls the two
-# functions it names, so a newer accelerate would change nothing.
+# functions it names (checked against transformers 5.17.0), so a newer accelerate
+# would change nothing.
 # transformers 5.17.0 fixes GHSA-29pf-2h5f-8g72, -fgcw-684q-jj6r, -xrqw-3rrv-vx5w,
 # -x9r9-c232-4q39 and -69w3-r845-3855. It was held below 5.0 until 2026-12 as a
 # precaution, not because of a known incompatibility. Checked on CPU for the
