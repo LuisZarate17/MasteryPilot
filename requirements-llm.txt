@@ -7,29 +7,40 @@
 #
 # Expect roughly 3-5 GB on disk, most of it torch.
 #
-# CPU-only (the default, works everywhere):
+# CPU-only (a host with no NVIDIA GPU): install the CPU build of torch first,
+# so pip does not pull PyPI's much larger default wheel (a CUDA 13.0 build on
+# Linux since torch 2.11, which falls back to CPU on a host whose NVIDIA driver
+# is too old):
 #
+#     pip install torch==2.13.0 --index-url https://download.pytorch.org/whl/cpu
 #     pip install -r requirements-llm.txt
 #
 # NVIDIA GPU — install torch from PyTorch's index FIRST, then this file. Note
 # --index-url, not --extra-index-url: it applies to torch alone and does not
 # mix package indexes for everything else.
 #
-#     pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cu128
+#     pip install torch==2.13.0 --index-url https://download.pytorch.org/whl/cu130
 #     pip install -r requirements-llm.txt
 #
-# cu128, not cu118. This file said cu118 until 2026-08-13, which installs
-# without complaint and then fails at the first kernel launch on any Blackwell
-# card (RTX 50-series, sm_120) with "no kernel image available for device" —
-# the cu118 build carries no sm_120 cubins. Verified on an RTX 5070 Ti on
-# 2026-12-04: the cu128 build of the pinned 2.10.0 reports
-# sm_70/75/80/86/90/100/120, runs fp16 and bf16 matmuls, and generates with
-# bitsandbytes 4-bit (on a tiny test model). PEP 440 treats torch==2.10.0 as satisfied by
-# 2.10.0+cu128, so the CUDA build survives the second command.
+# cu130, not cu128 and not cu118. PyTorch stopped publishing cu128 wheels after
+# 2.11.0, and 2.13.0 is the first release that fixes GHSA-rrmf-rvhw-rf47
+# (torch.jit.script). cu118 installs without complaint and then fails at the
+# first kernel launch on any Blackwell card (RTX 50-series, sm_120) with "no
+# kernel image available for device". Verified on an RTX 5070 Ti on 2026-12-19:
+# the cu130 build of the pinned 2.13.0 reports sm_75/80/86/90/100/120, runs
+# fp16 and bf16 matmuls, and runs Qwen3-4B in 4-bit on cuda:0. PEP 440 treats
+# torch==2.13.0 as satisfied by 2.13.0+cu130, so the CUDA build survives the
+# second command. The cu130 wheels need an NVIDIA driver from the 580 branch or
+# newer (the Linux requirement for CUDA 13.0; NVIDIA lists no Windows number).
 #
-# cu128 starts at sm_70 (Volta). Older cards (GTX 900 and 10-series, sm_50 to
-# sm_61) have no kernels in it: use cu126 in the first command instead.
-# PyTorch's support matrix lists cu126 for those cards; not tested here.
+# cu130 starts at sm_75 (Turing, RTX 20-series). Older cards (GTX 900 and
+# 10-series, V100) have no kernels in it: use cu126 in the first command
+# instead. cu126 still carries 2.13.0; PyTorch's support matrix lists it for
+# those cards; not tested here.
+#
+# bitsandbytes must stay at 0.51.0 or later with these wheels: on the CUDA 13
+# builds 0.50.0 made every reply about 30% slower (quiz 9.3 s instead of 7.2 s)
+# than torch 2.10.0 on cu128; 0.51.0 matches it again (quiz 7.2 s, replies 1.3 s).
 
 # RAG retrieval (code/llmsite/rag.py)
 numpy==2.5.1
@@ -47,6 +58,10 @@ sentence-transformers==5.7.0
 python-docx==1.2.0
 
 # Local model adapters (code/llmsite/languagemodel.py).
+# torch 2.13.0 is the first release outside GHSA-rrmf-rvhw-rf47 (torch.jit.script,
+# which the app never calls). accelerate stays at 1.14.0 on purpose: GHSA-4j2p-28q2-5m79
+# has no fix in any release (upstream declined it), and nothing here calls the two
+# functions it names, so a newer accelerate would change nothing.
 # transformers 5.17.0 fixes GHSA-29pf-2h5f-8g72, -fgcw-684q-jj6r, -xrqw-3rrv-vx5w,
 # -x9r9-c232-4q39 and -69w3-r845-3855. It was held below 5.0 until 2026-12 as a
 # precaution, not because of a known incompatibility. Checked on CPU for the
@@ -54,10 +69,10 @@ python-docx==1.2.0
 # retrieval scores. A Llama-2-style SentencePiece tokenizer (the kind Mistral
 # uses) was seen to encode differently on 5.x (the token after <s>); mistral
 # and llama were not revalidated.
-torch==2.10.0
+torch==2.13.0
 transformers==5.17.0
 accelerate==1.14.0
-bitsandbytes==0.50.0
+bitsandbytes==0.51.0
 
 # Required by Mistral's tokenizer, which is SentencePiece-based and is
 # converted through protobuf on first load. Without these,
