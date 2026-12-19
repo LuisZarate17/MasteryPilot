@@ -52,7 +52,7 @@ Dependencies are split across two files, because the two halves differ by three 
 `requirements-llm.txt` — the local inference and RAG stack, roughly 3–5 GB. Every package here is imported lazily, the first time a chat starts, so the site installs and runs without it; only tutor responses fail.
 
 - numpy
-- PyPDF2
+- pypdf
 - faiss-cpu
 - sentence-transformers
 - python-docx

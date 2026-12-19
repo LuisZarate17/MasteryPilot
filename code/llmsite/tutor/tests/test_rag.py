@@ -1,6 +1,6 @@
 """RAG: chunking, staleness, retrieval and curriculum loading.
 
-None of this needs sentence-transformers, faiss, numpy or PyPDF2. That is the
+None of this needs sentence-transformers, faiss, numpy or pypdf. That is the
 point of the lazy-import refactor — rag.py used to build a real embedder and
 FAISS index at import time, so `import rag` failed outright on the core
 install and none of this logic could be reached at all.
@@ -10,15 +10,27 @@ scoring path) are exercised with a fake index rather than a real one; the
 arithmetic under test is the threshold and sentinel handling, not FAISS.
 """
 
+import importlib.util
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import threading
+import types
+import unittest
 import unittest.mock as mock
 
 from django.test import SimpleTestCase
 
 import rag
+
+
+def fake_pdf_module(reader):
+    """A stand-in for the pypdf package whose PdfReader is *reader*."""
+    module = types.ModuleType("pypdf")
+    module.PdfReader = reader
+    return module
 
 
 class RagTestCase(SimpleTestCase):
@@ -1454,14 +1466,9 @@ class PdfPageJoinTests(RagTestCase):
             return self._text
 
     def extract(self, pages):
-        import sys
-        import types
-
-        module = types.ModuleType("PyPDF2")
-        module.PdfReader = lambda _path: type("Reader", (), {"pages": pages})()
-        sys.modules["PyPDF2"] = module
-        self.addCleanup(sys.modules.pop, "PyPDF2", None)
-        return rag._extract_pdf("ignored.pdf")[0][0]
+        module = fake_pdf_module(lambda _path: type("Reader", (), {"pages": pages})())
+        with mock.patch.dict(sys.modules, {"pypdf": module}):
+            return rag._extract_pdf("ignored.pdf")[0][0]
 
     def test_pages_are_separated(self):
         text = self.extract([self.FakePage("ends with cell"), self.FakePage("membrane begins")])
@@ -1481,6 +1488,109 @@ class PdfPageJoinTests(RagTestCase):
 
         self.assertIn("one", text)
         self.assertIn("three", text)
+
+    def test_the_pdf_library_is_pypdf_not_pypdf2(self):
+        """PyPDF2 is abandoned and has an unfixed parser hang (CVE-2023-36464).
+
+        With a PyPDF2 module that fails on use and a working pypdf, the text
+        must come from pypdf. Setting PyPDF2 to None in sys.modules makes any
+        import of it raise ImportError, so a regression cannot be hidden by a
+        stray installed copy.
+        """
+        def legacy_reader(_path):
+            raise AssertionError("PyPDF2 was used")
+
+        legacy = fake_pdf_module(legacy_reader)
+        current = fake_pdf_module(lambda _path: type("Reader", (), {"pages": [self.FakePage("from pypdf")]})())
+
+        with mock.patch.dict(sys.modules, {"PyPDF2": legacy, "pypdf": current}):
+            self.assertEqual(rag._extract_pdf("ignored.pdf")[0][0], "from pypdf")
+        with mock.patch.dict(sys.modules, {"PyPDF2": None, "pypdf": current}):
+            self.assertEqual(rag._extract_pdf("ignored.pdf")[0][0], "from pypdf")
+
+
+def minimal_pdf(content):
+    """The bytes of a valid one-page PDF whose content stream is *content*."""
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R"
+        b" /Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    for offset in offsets:
+        out += b"%010d 00000 n \n" % offset
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+    return bytes(out)
+
+
+HELLO = b"BT /F1 12 Tf 72 700 Td (The quadratic formula solves ax2 + bx + c = 0.) Tj ET"
+
+
+@unittest.skipUnless(importlib.util.find_spec("pypdf"), "pypdf (requirements-llm.txt) is not installed")
+class RealPdfTests(RagTestCase):
+    """The real library on real PDF bytes. Skipped where pypdf is not installed.
+
+    Everything above fakes the library, so none of it can tell whether the pin
+    in requirements-llm.txt reads a PDF, or survives the one that hung PyPDF2.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def pdf(self, content):
+        path = os.path.join(self.tmp.name, "case.pdf")
+        with open(path, "wb") as handle:
+            handle.write(minimal_pdf(content))
+        return path
+
+    def test_a_real_pdf_yields_its_text(self):
+        pieces = rag._extract_pdf(self.pdf(HELLO))
+
+        self.assertEqual(pieces[0][0].strip(), "The quadratic formula solves ax2 + bx + c = 0.")
+
+    def test_a_page_with_no_content_yields_no_text(self):
+        self.assertEqual(rag._extract_pdf(self.pdf(b""))[0][0].strip(), "")
+
+    def test_a_file_that_is_not_a_pdf_raises(self):
+        """load_files catches Exception, so this is what lets it skip the file."""
+        path = os.path.join(self.tmp.name, "fake.pdf")
+        with open(path, "wb") as handle:
+            handle.write(b"not really a pdf")
+
+        from pypdf.errors import PyPdfError
+
+        with self.assertRaises(PyPdfError):
+            rag._extract_pdf(path)
+
+    def test_a_content_stream_ending_in_a_comment_does_not_hang(self):
+        """CVE-2023-36464 (GHSA-4vvm-4w3v-6mr8): PyPDF2 looped forever on this.
+
+        Run in a child process with a hard limit, so a regression fails this
+        test after 30 seconds instead of hanging the whole suite.
+        """
+        path = self.pdf(HELLO + b"\n%")
+        code = "import sys, rag; print(rag._extract_pdf(sys.argv[1])[0][0])"
+        try:
+            result = subprocess.run(
+                [sys.executable, "-c", code, path],
+                cwd=os.path.dirname(os.path.abspath(rag.__file__)),
+                capture_output=True, text=True, timeout=30,
+            )
+        except subprocess.TimeoutExpired:
+            self.fail("extracting a PDF whose content ends in a comment did not finish in 30 s")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("quadratic formula", result.stdout)
 
 
 class LoaderDispatchTests(RagTestCase):
@@ -1540,7 +1650,10 @@ class LoaderDispatchTests(RagTestCase):
         self.assertEqual(self.sources(), ["a.txt", "b.txt", "c.txt"])
 
     def test_an_unreadable_file_is_skipped_and_the_rest_still_index(self):
-        """Bug E, exercised for real: PyPDF2 is absent, so every .pdf raises.
+        """Bug E, exercised for real: this "PDF" cannot be read, so extraction raises.
+
+        Without pypdf installed that is an ImportError; with it, a parse error.
+        Either way the file must be skipped, not fatal.
 
         One bad file used to abort the entire corpus build. Combined with the
         load-once latch, that left the process serving a half-built index until
@@ -1552,6 +1665,26 @@ class LoaderDispatchTests(RagTestCase):
 
         rag.load_all_files(self.tmp.name, self.tmp.name)
 
+        self.assertEqual(self.sources(), ["also_good.md", "good.txt"])
+
+    def test_a_pdf_the_reader_rejects_is_skipped_and_the_rest_still_index(self):
+        """An error raised by pypdf itself is handled like any other bad file."""
+        opened = []
+
+        def reader(path):
+            opened.append(os.path.basename(path))
+            raise ValueError("the reader rejected this file")
+
+        self.write("good.txt")
+        self.write("rejected.pdf", "bytes")
+        self.write("also_good.md", "More prose.")
+
+        with mock.patch.dict(sys.modules, {"pypdf": fake_pdf_module(reader)}):
+            rag.load_all_files(self.tmp.name, self.tmp.name)
+
+        # The reader really ran and refused it, rather than the file failing to
+        # import a library, which would also be skipped.
+        self.assertEqual(opened, ["rejected.pdf"])
         self.assertEqual(self.sources(), ["also_good.md", "good.txt"])
 
     def test_an_empty_file_produces_no_chunks(self):
