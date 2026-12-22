@@ -71,7 +71,7 @@ python-docx==1.2.0
 # uses) was seen to encode differently on 5.x (the token after <s>); mistral
 # and llama were not revalidated.
 torch==2.13.0
-transformers==5.17.0
+transformers==5.25.0
 accelerate==1.14.0
 bitsandbytes==0.51.0
 
