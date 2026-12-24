@@ -577,6 +577,27 @@ class SidecarPersistenceTests(RagTestCase):
             json.dump(payload, handle)
 
 
+class EmbedderLoadTests(SimpleTestCase):
+    """The embedder is loaded with Hub kernels off.
+
+    transformers 5.25 turns them on by default, which on a GPU downloads extra
+    code from the Hub. No model loads here: a stand-in records the arguments.
+    """
+
+    def test_the_embedder_is_loaded_without_hub_kernels(self):
+        loaded = []
+        module = types.ModuleType("sentence_transformers")
+        module.SentenceTransformer = lambda name, **kwargs: loaded.append((name, kwargs))
+
+        with mock.patch.dict(sys.modules, {"sentence_transformers": module}), \
+                mock.patch.dict(rag._EMBEDDERS, clear=True):
+            rag.get_shared_embedder("some-model")
+
+        self.assertEqual(
+            loaded, [("some-model", {"model_kwargs": {"use_kernels": False}})]
+        )
+
+
 class EmbeddingModelIdentityTests(RagTestCase):
     """An index is only meaningful against the model that built it.
 

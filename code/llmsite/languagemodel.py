@@ -584,11 +584,14 @@ class Adapter:
         # That mixed bfloat16 with the float16 compute dtype above and made
         # generation measurably slower on an RTX 5070 Ti (about 13-38% across
         # the runs measured). `dtype` is accepted by both 4.57 and 5.x.
+        # Hub kernels are off: from 5.25 transformers turns them on by default,
+        # which on a GPU downloads extra code from the Hub for some layers.
         model = AutoModelForCausalLM.from_pretrained(
             model_id,
             quantization_config=quant_config,
             device_map="auto",
             dtype=torch.float16,
+            use_kernels=False,
         )
 
         # One line rather than eight. These are the facts that explain a bad

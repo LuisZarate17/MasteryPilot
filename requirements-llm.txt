@@ -61,7 +61,7 @@ python-docx==1.2.0
 # torch 2.13.0 is the first release outside GHSA-rrmf-rvhw-rf47 (torch.jit.script,
 # which the app never calls). accelerate stays at 1.14.0 on purpose: GHSA-4j2p-28q2-5m79
 # has no fix in any release (upstream declined it), and nothing here calls the two
-# functions it names (checked against transformers 5.17.0), so a newer accelerate
+# functions it names (checked against transformers 5.25.1), so a newer accelerate
 # would change nothing.
 # transformers 5.17.0 fixes GHSA-29pf-2h5f-8g72, -fgcw-684q-jj6r, -xrqw-3rrv-vx5w,
 # -x9r9-c232-4q39 and -69w3-r845-3855. It was held below 5.0 until 2026-12 as a
@@ -70,8 +70,11 @@ python-docx==1.2.0
 # retrieval scores. A Llama-2-style SentencePiece tokenizer (the kind Mistral
 # uses) was seen to encode differently on 5.x (the token after <s>); mistral
 # and llama were not revalidated.
+# transformers 5.25 fixes GHSA-p9cj-vqc4-6qf6 (`transformers serve`, which the app
+# does not run). From 5.25 it also installs `kernels` and turns Hub kernels on by
+# default; both model loads pass use_kernels=False (languagemodel.py, rag.py).
 torch==2.13.0
-transformers==5.17.0
+transformers==5.25.1
 accelerate==1.14.0
 bitsandbytes==0.51.0
 

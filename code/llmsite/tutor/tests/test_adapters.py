@@ -1269,3 +1269,8 @@ class ModelLoadTests(SimpleTestCase):
 
         self.assertIn("quantization_config", self.model_kwargs)
         self.assertEqual(self.model_kwargs["device_map"], "auto")
+
+    def test_the_model_is_loaded_without_hub_kernels(self):
+        get_adapter("qwen").init_model()
+
+        self.assertIs(self.model_kwargs["use_kernels"], False)

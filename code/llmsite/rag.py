@@ -127,7 +127,9 @@ def get_shared_embedder(model_name=None):
     if name not in _EMBEDDERS:
         from sentence_transformers import SentenceTransformer
 
-        _EMBEDDERS[name] = SentenceTransformer(name)
+        # Hub kernels are off: transformers 5.25+ would otherwise download
+        # extra code from the Hub for the embedder's layers on a GPU.
+        _EMBEDDERS[name] = SentenceTransformer(name, model_kwargs={"use_kernels": False})
     return _EMBEDDERS[name]
 
 # ── Default persistence paths ─────────────────────────────────────────────────
